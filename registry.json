@@ -1,0 +1,167 @@
+{
+  "description": "Official atomic-router provider plugins",
+  "generated_at": "2026-12-26T22:23:47Z",
+  "homepage": "https://github.com/aimlapi/atomic-router-plugins",
+  "name": "atomic-router-plugins",
+  "plugins": [
+    {
+      "asset": "atomic_router_provider_atomic_mail.wasm",
+      "author": "aimlapi",
+      "category": "email",
+      "contract": "0.4.0",
+      "dependencies": [],
+      "description": "Read and send email through the hosted Atomic Mail MCP server with an inbox API key.",
+      "homepage": "https://atomicmail.ai",
+      "id": "atomic_mail",
+      "min_router_version": "0.5.0",
+      "name": "Atomic Mail",
+      "sha256": "d85be6d2288ba7d3f4e48588097c6f2f57a3b6030fc86af9a8c60b53519c28ab",
+      "size_bytes": 438835,
+      "tags": [
+        "mail",
+        "email"
+      ],
+      "version": "v0.1.0"
+    },
+    {
+      "asset": "atomic_router_provider_atomic_mail_agentic.wasm",
+      "author": "aimlapi",
+      "category": "email",
+      "contract": "0.4.0",
+      "dependencies": [],
+      "description": "Read and send email through the hosted Atomic Mail MCP server with an Atomic Mail account OAuth sign-in.",
+      "homepage": "https://atomicmail.ai",
+      "id": "atomic_mail_agentic",
+      "min_router_version": "0.5.0",
+      "name": "Atomic Mail (OAuth)",
+      "sha256": "2d880d98dec4fa7307874982d415f9882fa6d5b14dc79b7a7a6f185c7b806414",
+      "size_bytes": 440687,
+      "tags": [
+        "mail",
+        "email",
+        "oauth"
+      ],
+      "version": "v0.1.0"
+    },
+    {
+      "asset": "atomic_router_provider_fal.wasm",
+      "author": "aimlapi",
+      "category": "media",
+      "contract": "0.4.0",
+      "dependencies": [],
+      "description": "Image, video and audio generation endpoints on fal.ai with per-entry pricing estimates.",
+      "homepage": "https://fal.ai",
+      "id": "fal",
+      "min_router_version": "0.5.0",
+      "name": "fal",
+      "sha256": "1fe218d75859de90f9b7fa80a8f854db4781fa7090c77fe0c0bf09a69d367a58",
+      "size_bytes": 549681,
+      "tags": [
+        "image",
+        "video",
+        "audio"
+      ],
+      "version": "v0.1.0"
+    },
+    {
+      "asset": "atomic_router_provider_hirebase.wasm",
+      "author": "aimlapi",
+      "category": "jobs",
+      "contract": "0.4.0",
+      "dependencies": [],
+      "description": "Live job-market data, resume embedding, salary benchmarks and hiring-contact tools.",
+      "homepage": "https://hirebase.org",
+      "id": "hirebase",
+      "min_router_version": "0.5.0",
+      "name": "Hirebase",
+      "sha256": "b44407c26311032feb3a56f85130ed067a4913ff9b3ed671c12d04c876ed0eed",
+      "size_bytes": 863002,
+      "tags": [
+        "jobs",
+        "hiring"
+      ],
+      "version": "v0.1.0"
+    },
+    {
+      "asset": "atomic_router_provider_jev.wasm",
+      "author": "aimlapi",
+      "category": "decision",
+      "contract": "0.4.0",
+      "dependencies": [],
+      "description": "TypeSafe Jev System One decision models (choice, noul, score, box).",
+      "homepage": "https://typesafe.ai",
+      "id": "jev",
+      "min_router_version": "0.5.0",
+      "name": "Jev",
+      "sha256": "602c28fbec7129977fa6d1ac75e6a529affcfc0d940621cb39445f4a9dc8c6fb",
+      "size_bytes": 395471,
+      "tags": [
+        "decision",
+        "llm"
+      ],
+      "version": "v0.1.0"
+    },
+    {
+      "asset": "atomic_router_provider_jobs.wasm",
+      "author": "aimlapi",
+      "category": "workflow",
+      "contract": "0.4.0",
+      "dependencies": [
+        "hirebase",
+        "atomic_mail",
+        "jev"
+      ],
+      "description": "Job-search workflow tools (interview → resume → match → cover → send).",
+      "homepage": "https://github.com/aimlapi/atomic-router-plugins",
+      "id": "jobs",
+      "min_router_version": "0.5.0",
+      "name": "Jobs",
+      "sha256": "09042fd9d49943fb9c0506dface7d157e68b4da14a341d44dbf287964a5d2f62",
+      "size_bytes": 992262,
+      "tags": [
+        "jobs",
+        "combo"
+      ],
+      "version": "v0.1.0"
+    },
+    {
+      "asset": "atomic_router_provider_monid.wasm",
+      "author": "aimlapi",
+      "category": "tools",
+      "contract": "0.4.0",
+      "dependencies": [],
+      "description": "Discover, inspect and run Monid's pay-per-call agent tool endpoints.",
+      "homepage": "https://monid.ai",
+      "id": "monid",
+      "min_router_version": "0.5.0",
+      "name": "Monid",
+      "sha256": "3d478306012bbe8d67c4a1ebb7a84f570b29c34e8ba1ecf1b3ba12086cb23564",
+      "size_bytes": 504778,
+      "tags": [
+        "tools",
+        "agent"
+      ],
+      "version": "v0.1.0"
+    },
+    {
+      "asset": "atomic_router_provider_openrouter.wasm",
+      "author": "aimlapi",
+      "category": "llm",
+      "contract": "0.4.0",
+      "dependencies": [],
+      "description": "Chat and embedding models via OpenRouter with live pricing.",
+      "homepage": "https://openrouter.ai",
+      "id": "openrouter",
+      "min_router_version": "0.5.0",
+      "name": "OpenRouter",
+      "sha256": "279ee44a580a8bf60d2b8c48c8c2be395abf91a7353d746e054cda5551e8900c",
+      "size_bytes": 503891,
+      "tags": [
+        "chat",
+        "embedding"
+      ],
+      "version": "v0.1.0"
+    }
+  ],
+  "schema": 1
+}

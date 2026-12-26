@@ -1,0 +1,27 @@
+[package]
+name = "atomic-router-provider-atomic-mail-agentic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+atomic-router-provider-sdk = { path = "../../sdk" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[package.metadata.atomic-router]
+display_name = "Atomic Mail (OAuth)"
+description = "Read and send email through the hosted Atomic Mail MCP server with an Atomic Mail account OAuth sign-in."
+category = "email"
+tags = ["mail", "email", "oauth"]
+homepage = "https://atomicmail.ai"
+author = "aimlapi"
+
+[lints]
+workspace = true

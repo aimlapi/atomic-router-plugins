@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/aimlapi/atomic-router-plugins/main/registry.schema.json",
+  "title": "atomic-router plugin registry (schema 1)",
+  "description": "Schema for registry.json at the root of an atomic-router plugin registry repository. The router validates the same rules in Rust. Unknown fields are ignored for forward-compatible minor additions; breaking changes require a new schema number.",
+  "type": "object",
+  "required": ["schema", "plugins"],
+  "properties": {
+    "schema": {
+      "type": "integer",
+      "const": 1,
+      "description": "Registry index schema version."
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Registry display name; defaults to the repository name."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "homepage": {
+      "type": "string",
+      "maxLength": 256
+    },
+    "generated_at": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "RFC 3339 UTC timestamp of generation."
+    },
+    "plugins": {
+      "type": "array",
+      "maxItems": 256,
+      "items": { "$ref": "#/$defs/plugin" }
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "plugin": {
+      "type": "object",
+      "required": ["id", "name", "description", "author", "version", "contract", "asset", "sha256"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_]{0,31}$",
+          "description": "Unique plugin id; must equal the asset's short plugin name (atomic_router_provider_<id>.wasm)."
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "author": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "homepage": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^https://"
+        },
+        "category": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,32}$"
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "type": "string", "pattern": "^[a-z0-9-]{1,24}$" }
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^v\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$",
+          "description": "GitHub release tag the asset is published under."
+        },
+        "contract": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "description": "Provider contract the wasm is built against (must equal the host contract to install)."
+        },
+        "min_router_version": {
+          "type": "string",
+          "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$",
+          "description": "Minimum atomic-router version (SemVer 2.0.0)."
+        },
+        "asset": {
+          "type": "string",
+          "pattern": "^atomic_router_provider_[a-z0-9_]+\\.wasm$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase hex SHA-256 of the release asset bytes."
+        },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "dependencies": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_]{0,31}$" },
+          "description": "Registry-local plugin ids that must also be present in the index."
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

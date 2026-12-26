@@ -1,0 +1,27 @@
+[package]
+name = "atomic-router-provider-monid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+atomic-router-provider-sdk = { path = "../../sdk" }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[package.metadata.atomic-router]
+display_name = "Monid"
+description = "Discover, inspect and run Monid's pay-per-call agent tool endpoints."
+category = "tools"
+tags = ["tools", "agent"]
+homepage = "https://monid.ai"
+author = "aimlapi"
+
+[lints]
+workspace = true

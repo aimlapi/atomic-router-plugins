@@ -1,0 +1,29 @@
+[package]
+name = "atomic-router-provider-jobs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+atomic-router-provider-sdk = { path = "../../sdk" }
+base64 = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[package.metadata.atomic-router]
+display_name = "Jobs"
+description = "Job-search workflow tools (interview → resume → match → cover → send)."
+category = "workflow"
+tags = ["jobs", "combo"]
+homepage = "https://github.com/aimlapi/atomic-router-plugins"
+author = "aimlapi"
+dependencies = ["hirebase", "atomic_mail", "jev"]
+
+[lints]
+workspace = true

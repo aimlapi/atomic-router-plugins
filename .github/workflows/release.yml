@@ -1,0 +1,257 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WASM_PACKAGES: >-
+    atomic-router-provider-openrouter
+    atomic-router-provider-fal
+    atomic-router-provider-monid
+    atomic-router-provider-hirebase
+    atomic-router-provider-atomic-mail
+    atomic-router-provider-atomic-mail-agentic
+    atomic-router-provider-jev
+    atomic-router-provider-jobs
+  WASM_ASSETS: >-
+    atomic_router_provider_openrouter.wasm
+    atomic_router_provider_fal.wasm
+    atomic_router_provider_monid.wasm
+    atomic_router_provider_hirebase.wasm
+    atomic_router_provider_atomic_mail.wasm
+    atomic_router_provider_atomic_mail_agentic.wasm
+    atomic_router_provider_jev.wasm
+    atomic_router_provider_jobs.wasm
+
+jobs:
+  version:
+    name: version check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        run: rustup show
+
+      - name: Tag matches Cargo.toml and registry.json is consistent
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            echo "not a tag push (${GITHUB_REF:-}); skipping tag checks"
+            exit 0
+          fi
+          case "$tag" in v*) ;; *) echo "::error::tag $tag must start with v"; exit 1 ;; esac
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "$tag" != "v$version" ]; then
+            echo "::error::tag $tag != v$version ([workspace.package] version in Cargo.toml)"
+            exit 1
+          fi
+          cargo run --quiet -p atomic-router-registry-gen -- --validate registry.json
+          python3 - "$tag" <<'PY'
+          import json, sys
+          tag = sys.argv[1]
+          registry = json.load(open("registry.json"))
+          versions = {p["version"] for p in registry["plugins"]}
+          if len(versions) != 1:
+              print(f"::error::committed registry.json plugin versions are not uniform: {sorted(versions)}")
+              sys.exit(1)
+          [current] = versions
+          def key(v):
+              core = v.lstrip("v").split("-", 1)[0]
+              return tuple(int(x) for x in core.split("."))
+          if key(current) > key(tag):
+              print(f"::error::committed registry.json lists {current}, which is newer than tag {tag}")
+              sys.exit(1)
+          if key(current) < key(tag):
+              print(f"registry.json at HEAD lists {current}; the release job will regenerate it as {tag}")
+          else:
+              print(f"registry.json at HEAD already lists {tag}")
+          PY
+          contract=$(sed -n '/^\[workspace.metadata.atomic-router\]/,/^\[/ s/^contract = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          min_router=$(sed -n '/^\[workspace.metadata.atomic-router\]/,/^\[/ s/^min_router_version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ -z "$contract" ] || [ -z "$min_router" ]; then
+            echo "::error::[workspace.metadata.atomic-router] must set contract and min_router_version"
+            exit 1
+          fi
+          echo "tag $tag matches Cargo.toml version $version (contract $contract, min_router_version $min_router)"
+
+  wasm:
+    name: wasm plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: version
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain and wasm target
+        run: |
+          rustup show
+          rustup target add wasm32-wasip2
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Build provider components
+        run: |
+          set -euo pipefail
+          for package in $WASM_PACKAGES; do
+            cargo build --release --target wasm32-wasip2 -p "$package"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm
+          if-no-files-found: error
+          path: |
+            target/wasm32-wasip2/release/atomic_router_provider_openrouter.wasm
+            target/wasm32-wasip2/release/atomic_router_provider_fal.wasm
+            target/wasm32-wasip2/release/atomic_router_provider_monid.wasm
+            target/wasm32-wasip2/release/atomic_router_provider_hirebase.wasm
+            target/wasm32-wasip2/release/atomic_router_provider_atomic_mail.wasm
+            target/wasm32-wasip2/release/atomic_router_provider_atomic_mail_agentic.wasm
+            target/wasm32-wasip2/release/atomic_router_provider_jev.wasm
+            target/wasm32-wasip2/release/atomic_router_provider_jobs.wasm
+
+  release:
+    name: GitHub release + registry index
+    needs: [version, wasm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        run: rustup show
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Add registry.schema.json to dist
+        run: cp registry.schema.json dist/registry.schema.json
+
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          cd dist
+          rm -f SHA256SUMS SHA256SUMS.minisig
+          for file in *; do
+            if [ "$file" != "SHA256SUMS" ]; then
+              sha256sum "$file"
+            fi
+          done > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Install minisign
+        if: env.MINISIGN_SECRET_KEY != ''
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/minisign-2.0.1-linux.tar.gz \
+            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          tar -xzf /tmp/minisign-2.0.1-linux.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/minisign-linux/x86_64/minisign /usr/local/bin/minisign
+          minisign -v
+
+      - name: Sign SHA256SUMS (optional)
+        if: env.MINISIGN_SECRET_KEY != ''
+        run: |
+          set -euo pipefail
+          key_file="$(mktemp)"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          minisign -S -s "$key_file" -m dist/SHA256SUMS -t "atomic-router-plugins ${TAG}" -x dist/SHA256SUMS.minisig
+          grep -qx "trusted comment: atomic-router-plugins ${TAG}" dist/SHA256SUMS.minisig
+
+      - name: Upload release assets (assets first, before the index commit)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
+          fi
+
+      - name: Build registry-gen
+        run: cargo build --release -p atomic-router-registry-gen
+
+      - name: Download the uploaded release assets and generate registry.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          rm -rf release-assets
+          mkdir -p release-assets
+          gh release download "$TAG" --pattern '*.wasm' --dir release-assets --clobber
+          target/release/registry-gen --tag "$TAG" --wasm-dir release-assets --out registry.json
+
+      - name: Verify the generated index against the uploaded assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          target/release/registry-gen --validate registry.json
+          python3 - "$TAG" <<'PY'
+          import hashlib, json, pathlib, sys
+          tag = sys.argv[1]
+          registry = json.load(open("registry.json"))
+          assets = pathlib.Path("release-assets")
+          if len(registry["plugins"]) != 8:
+              print(f"::error::registry.json has {len(registry['plugins'])} plugins, expected 8")
+              sys.exit(1)
+          for plugin in registry["plugins"]:
+              if plugin["version"] != tag:
+                  print(f"::error::{plugin['id']}: version {plugin['version']} != {tag}")
+                  sys.exit(1)
+              path = assets / plugin["asset"]
+              data = path.read_bytes()
+              digest = hashlib.sha256(data).hexdigest()
+              if digest != plugin["sha256"]:
+                  print(f"::error::{plugin['id']}: index sha256 {plugin['sha256']} != uploaded asset {digest}")
+                  sys.exit(1)
+              if plugin.get("size_bytes") != len(data):
+                  print(f"::error::{plugin['id']}: index size_bytes {plugin.get('size_bytes')} != uploaded asset {len(data)}")
+                  sys.exit(1)
+          print(f"registry.json matches all {len(registry['plugins'])} uploaded assets at {tag}")
+          PY
+
+      - name: Commit registry.json to main (index after assets)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          cp registry.json /tmp/registry.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          cp /tmp/registry.json registry.json
+          if git diff --quiet -- registry.json; then
+            echo "registry.json is already current on main"
+          else
+            git add registry.json
+            git commit -m "registry: ${TAG}"
+            git push origin main
+          fi
+          git show main:registry.json | python3 -c 'import json,sys; r=json.load(sys.stdin); print("main registry version(s):", sorted({p["version"] for p in r["plugins"]}))'

@@ -1,0 +1,97 @@
+# AGENTS.md — atomic-router-plugins
+
+Workspace for the official atomic-router provider plugins and the registry index. Read
+`RELEASING.md` before cutting a release.
+
+## Layout
+
+- `sdk/` — vendored copy of atomic-router's `crates/provider-sdk` (`wit-bindgen` bindings
+  for `atomic-router:provider@0.4.0`; its `wit_bindgen::generate!` path is `../wit`).
+- `wit/provider.wit` + `wit/deps/` — vendored provider contract 0.4.0 (`wasi:clocks`,
+  `wasi:random`, `wasi:filesystem` imports). Do not edit by hand; the contract is owned
+  by atomic-router.
+- `crates/provider-<id>/` — one wasm guest crate per plugin, named
+  `atomic-router-provider-<id>` (`crate-type = ["cdylib"]`, wasm
+  `atomic_router_provider_<id>.wasm` where `id` uses `_` for `-`). Each crate has
+  `[package.metadata.atomic-router]` (`display_name`, `description`, `category`, `tags`,
+  `homepage`, `author`, optional `dependencies`).
+- `crates/registry-gen/` — host binary that generates, checks and validates
+  `registry.json` (schema 1).
+- `registry.json` — generated index at the repo root; **never edit by hand**.
+- `registry.schema.json` — JSON Schema 2020-12 for `registry.json`.
+- `.github/workflows/ci.yml`, `release.yml` — CI and release automation.
+
+## How to add a plugin
+
+1. Create `crates/provider-<id>/` named `atomic-router-provider-<id>` (use `-` in the
+   package name; the registry id and asset use `_`). Depend on
+   `atomic-router-provider-sdk = { path = "../../sdk" }`, set `crate-type = ["cdylib"]`,
+   `[lints] workspace = true`, and add the crate to `[workspace].members` in `Cargo.toml`.
+2. Add `[package.metadata.atomic-router]` with `display_name`, `description`, `category`,
+   `tags`, `homepage`, `author` (and `dependencies = ["<id>", ...]` if the plugin calls
+   other registry plugins). Registry ids are `^[a-z0-9][a-z0-9_]{0,31}$`; asset names are
+   `atomic_router_provider_<id>.wasm`.
+3. Implement the `atomic_router_provider_sdk::exports::atomic_router::provider::provider::Guest`
+   trait (`describe`, `install`, `sync`, `invoke`) and call
+   `atomic_router_provider_sdk::export!(Component)`. Set `CONTRACT` to
+   `atomic-router:provider@0.4.0`.
+4. Add unit tests (host target, mocked `Transport`). Skills live next to the crate as
+   `SKILL.md` and are embedded with `include_str!("../SKILL.md")`.
+5. Run the verification commands below, then regenerate `registry.json` with
+   `registry-gen --tag "$(git describe --tags --abbrev=0 …)"` (or the upcoming tag) —
+   the release workflow regenerates it against the uploaded assets anyway.
+6. Update the table in `README.md`.
+
+## Verification (must pass before any commit)
+
+```sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+# build all 8 wasms (one -p per crate)
+for crate in openrouter fal monid hirebase atomic-mail atomic-mail-agentic jev jobs; do
+  cargo build --release --target wasm32-wasip2 -p "atomic-router-provider-$crate"
+done
+cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+  --wasm-dir target/wasm32-wasip2/release --out registry.json --check
+cargo run -p atomic-router-registry-gen -- --validate registry.json
+python3 scripts/validate_registry.py --require-jsonschema registry.json registry.schema.json
+cargo machete --skip-target-dir
+cargo deny --offline check bans
+```
+
+CI also runs the conformance CLI (`atomic-router-conformance`) on every built wasm and a
+WIT drift diff against atomic-router at `ROUTER_PINNED_TAG` (env in
+`.github/workflows/ci.yml`, starts `v0.5.0`). Both steps skip gracefully while that tag is
+not yet published; before the first release they must be re-run once `v0.5.0` exists.
+
+## Contract bump procedure
+
+The provider contract is owned by atomic-router; this repo consumes it.
+
+1. Wait for the atomic-router release tag that carries the new contract (e.g. `v0.5.0`).
+2. Copy `wit/provider.wit` and `wit/deps/` from that tag into `wit/`, and copy
+   `crates/provider-sdk/src/lib.rs` into `sdk/src/lib.rs` with the generate path changed
+   from `../../wit` to `../wit` (this repo's `sdk/` sits at the root, so `../wit` is the
+   repo-root `wit/`). Update the doc comment's contract version.
+3. Bump `[workspace.metadata.atomic-router]` in `Cargo.toml`: `contract` to the new
+   contract version (e.g. `0.5.0`) and `min_router_version` to that atomic-router release
+   (e.g. `v0.5.0` → `0.5.0`) in the same commit.
+4. Bump every plugin's `CONTRACT` constant and descriptor `contract` (and the tests that
+   assert it) to `atomic-router:provider@<new>`.
+5. Set `ROUTER_PINNED_TAG` in `.github/workflows/ci.yml` to the new tag, run the full
+   verification list (the drift and conformance jobs must now run, not skip), and bump the
+   workspace version for the next release (see `RELEASING.md`).
+
+Never add a git dependency on atomic-router; the SDK and WIT stay vendored and are
+verified by the drift diff.
+
+## Release procedure
+
+See [`RELEASING.md`](./RELEASING.md). Summary: bump `[workspace.package].version` in
+`Cargo.toml` and `Cargo.lock`, commit on `main` via PR, tag `vX.Y.Z`, push the tag. The
+release workflow checks the tag matches the workspace version, builds the 8 wasms, uploads
+them with `SHA256SUMS` (+ `SHA256SUMS.minisig` when `MINISIGN_SECRET_KEY` is set) and
+`registry.schema.json`, regenerates `registry.json` against the uploaded release assets,
+verifies every sha256, and commits `registry.json` to `main`. `registry.json` is generated
+— never edit it by hand.
