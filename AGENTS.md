@@ -53,6 +53,9 @@ for crate in openrouter fal monid hirebase atomic-mail atomic-mail-agentic jev j
   cargo build --release --target wasm32-wasip2 -p "atomic-router-provider-$crate"
 done
 cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+  --wasm-dir target/wasm32-wasip2/release --out registry.json --check-metadata
+# strict (all fields incl. sha256/size_bytes) only when the wasm bytes are the released ones:
+cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
   --wasm-dir target/wasm32-wasip2/release --out registry.json --check
 cargo run -p atomic-router-registry-gen -- --validate registry.json
 python3 scripts/validate_registry.py --require-jsonschema registry.json registry.schema.json
@@ -60,7 +63,11 @@ cargo machete --skip-target-dir
 cargo deny --offline check bans
 ```
 
-CI also runs the conformance CLI (`atomic-router-conformance`) on every built wasm and a
+`registry-gen --check-metadata` compares all platform-independent metadata (ids, versions,
+contracts, `min_router_version`, names/descriptions/tags/category/dependencies/homepage/
+author/asset) and ignores `generated_at`, `sha256` and `size_bytes` — wasm bytes differ
+between build hosts. The strict `--check` is for the release workflow, where `--wasm-dir`
+holds the uploaded release assets. CI also runs the conformance CLI (`atomic-router-conformance`) on every built wasm and a
 WIT drift diff against atomic-router at `ROUTER_PINNED_TAG` (env in
 `.github/workflows/ci.yml`, starts `v0.5.0`). Both steps skip gracefully while that tag is
 not yet published; before the first release they must be re-run once `v0.5.0` exists.
