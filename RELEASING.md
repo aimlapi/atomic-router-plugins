@@ -11,7 +11,10 @@ immutable.
    only run once `ROUTER_PINNED_TAG` exists on atomic-router).
 2. Bump `[workspace.package].version` in `Cargo.toml`, run `cargo update -w` so
    `Cargo.lock` records the new version, and update the README/Cargo metadata if needed.
-3. Run the full verification list from `AGENTS.md` locally.
+3. Run the full verification list from `AGENTS.md` locally (`registry-gen --check-metadata`
+   for the PR check; the release workflow runs the strict `--check` against the uploaded
+   assets — wasm `sha256`/`size_bytes` are build-host dependent, so a local wasm build is
+   not expected to match the committed hashes).
 4. Open a PR to `main` and get it merged (branch protection requires a PR and passing
    checks).
 5. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
@@ -25,8 +28,9 @@ immutable.
      GitHub release;
    - downloads the uploaded release assets back, runs
      `registry-gen --tag vX.Y.Z --wasm-dir <assets> --out registry.json`, validates the
-     index, and checks every entry's `sha256`/`size_bytes`/`version` against the uploaded
-     assets;
+     index, runs the strict `registry-gen --tag vX.Y.Z --wasm-dir <assets> --out
+     registry.json --check` (all fields including `sha256`/`size_bytes`), and checks every
+     entry's `sha256`/`size_bytes`/`version` against the uploaded assets;
    - commits `registry.json` to `main` (`registry: vX.Y.Z`) — assets first, then the index
      commit, so a reader never sees a version whose assets are not uploaded yet.
 7. Verify the published index: `curl -sS

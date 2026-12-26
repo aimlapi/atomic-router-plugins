@@ -213,6 +213,7 @@ jobs:
         run: |
           set -euo pipefail
           target/release/registry-gen --validate registry.json
+          target/release/registry-gen --tag "$TAG" --wasm-dir release-assets --out registry.json --check
           python3 - "$TAG" <<'PY'
           import hashlib, json, pathlib, sys
           tag = sys.argv[1]

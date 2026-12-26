@@ -91,12 +91,12 @@ jobs:
           /tmp/jsonschema-venv/bin/python scripts/validate_registry.py \
             --require-jsonschema registry.json registry.schema.json
 
-      - name: registry-gen --check matches the committed registry.json
+      - name: registry-gen --check-metadata matches the committed registry.json
         run: |
           set -euo pipefail
           tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
           cargo run --quiet -p atomic-router-registry-gen -- \
-            --tag "$tag" --wasm-dir target/wasm32-wasip2/release --out registry.json --check
+            --tag "$tag" --wasm-dir target/wasm32-wasip2/release --out registry.json --check-metadata
 
       - uses: taiki-e/install-action@cargo-machete
 

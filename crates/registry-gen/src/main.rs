@@ -11,8 +11,14 @@
 //!
 //! Modes:
 //! - `registry-gen --tag vX.Y.Z --wasm-dir DIR --out registry.json` writes the index.
-//! - `registry-gen --tag vX.Y.Z --wasm-dir DIR --out registry.json --check` verifies the
-//!   committed file matches the generated one, ignoring `generated_at`; exits 1 on drift.
+//! - `registry-gen --tag vX.Y.Z --wasm-dir DIR --out registry.json --check` is the strict
+//!   check: the committed file must match the generated one in every field except
+//!   `generated_at` (including per-plugin `sha256` and `size_bytes`). Use it where the wasm
+//!   bytes are the canonical ones (the release workflow, against the uploaded assets).
+//! - `registry-gen --tag vX.Y.Z --wasm-dir DIR --out registry.json --check-metadata`
+//!   compares platform-independent metadata only: everything except `generated_at` and each
+//!   plugin's `sha256` and `size_bytes`. Use it on a build host whose compiled wasm bytes
+//!   are not expected to equal the released assets (e.g. PR CI).
 //! - `registry-gen --validate registry.json` validates a file against schema 1 rules.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,9 +52,16 @@ struct Cli {
     /// Output (or --check comparison) path for registry.json
     #[arg(long)]
     out: Option<PathBuf>,
-    /// Compare against the existing --out file, ignoring generated_at; exit 1 on drift
+    /// Strict check against the existing --out file: every field must match except
+    /// generated_at (including per-plugin sha256 and size_bytes); exit 1 on drift
     #[arg(long)]
     check: bool,
+    /// Platform-independent check against the existing --out file: compare all metadata
+    /// (ids, versions, contracts, min_router_version, names, descriptions, tags, category,
+    /// dependencies, homepage, author, asset) but ignore generated_at, sha256 and
+    /// size_bytes; exit 1 on drift
+    #[arg(long, conflicts_with = "check")]
+    check_metadata: bool,
     /// Validate an existing registry.json against schema 1 rules and exit
     #[arg(long, value_name = "FILE")]
     validate: Option<PathBuf>,
@@ -90,14 +103,24 @@ fn run() -> Result<()> {
     let generated = generate(tag, wasm_dir)?;
     let plugins = validate_registry(&generated)?;
     let rendered = render(&generated);
-    if cli.check {
+    if cli.check || cli.check_metadata {
+        let mode = if cli.check_metadata {
+            "metadata check"
+        } else {
+            "check"
+        };
         let existing_text = std::fs::read_to_string(out)
-            .with_context(|| format!("read {} for --check", out.display()))?;
+            .with_context(|| format!("read {} for --{mode}", out.display()))?;
         let existing: Value = serde_json::from_str(&existing_text)
             .with_context(|| format!("parse {} as JSON", out.display()))?;
         validate_registry(&existing)
             .with_context(|| format!("{} is not a valid registry", out.display()))?;
-        if equivalent_ignoring_generated_at(&existing, &generated) {
+        let up_to_date = if cli.check_metadata {
+            equivalent_metadata(&existing, &generated)
+        } else {
+            equivalent_ignoring_generated_at(&existing, &generated)
+        };
+        if up_to_date {
             println!(
                 "{} is up to date ({plugins} plugins at {tag})",
                 out.display()
@@ -105,7 +128,7 @@ fn run() -> Result<()> {
             return Ok(());
         }
         bail!(
-            "{} is out of date — regenerate it with: registry-gen --tag {tag} --wasm-dir {} --out {}",
+            "{} is out of date ({mode}) — regenerate it with: registry-gen --tag {tag} --wasm-dir {} --out {}",
             out.display(),
             wasm_dir.display(),
             out.display()
@@ -130,6 +153,27 @@ fn equivalent_ignoring_generated_at(a: &Value, b: &Value) -> bool {
     }
     if let Some(object) = b.as_object_mut() {
         object.remove("generated_at");
+    }
+    a == b
+}
+
+/// Platform-independent comparison: ignores `generated_at` at the root and each plugin's
+/// build-host-dependent `sha256` and `size_bytes`; every other field must match.
+fn equivalent_metadata(a: &Value, b: &Value) -> bool {
+    let mut a = a.clone();
+    let mut b = b.clone();
+    for value in [&mut a, &mut b] {
+        if let Some(object) = value.as_object_mut() {
+            object.remove("generated_at");
+        }
+        if let Some(plugins) = value.get_mut("plugins").and_then(Value::as_array_mut) {
+            for plugin in plugins {
+                if let Some(object) = plugin.as_object_mut() {
+                    object.remove("sha256");
+                    object.remove("size_bytes");
+                }
+            }
+        }
     }
     a == b
 }
@@ -757,6 +801,36 @@ mod tests {
         assert!(equivalent_ignoring_generated_at(&a, &b));
         b["plugins"][0]["sha256"] = json!("b".repeat(64));
         assert!(!equivalent_ignoring_generated_at(&a, &b));
+    }
+
+    #[test]
+    fn metadata_check_ignores_generated_at_hash_and_size_only() {
+        let a = sample_registry(vec![sample_plugin("fal")]);
+        let mut b = a.clone();
+        b["generated_at"] = json!("2030-01-01T00:00:00Z");
+        b["plugins"][0]["sha256"] = json!("b".repeat(64));
+        b["plugins"][0]["size_bytes"] = json!(999_999);
+        assert!(equivalent_metadata(&a, &b));
+        // ...but strict check still catches the hash/size change.
+        assert!(!equivalent_ignoring_generated_at(&a, &b));
+
+        fn assert_caught(a: &Value, name: &str, mutate: fn(&mut Value)) {
+            let mut changed = a.clone();
+            mutate(&mut changed["plugins"][0]);
+            assert!(
+                !equivalent_metadata(a, &changed),
+                "metadata check should catch a {name} change"
+            );
+        }
+        assert_caught(&a, "version", |p| p["version"] = json!("v0.2.0"));
+        assert_caught(&a, "dependencies", |p| {
+            p["dependencies"] = json!(["hirebase"])
+        });
+        assert_caught(&a, "description", |p| p["description"] = json!("changed"));
+        assert_caught(&a, "asset", |p| {
+            p["asset"] = json!("atomic_router_provider_other.wasm")
+        });
+        assert_caught(&a, "contract", |p| p["contract"] = json!("0.5.0"));
     }
 
     #[test]
