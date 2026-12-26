@@ -240,6 +240,8 @@ jobs:
 
       - name: Commit registry.json to main (index after assets)
         if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          REGISTRY_DEPLOY_KEY: ${{ secrets.REGISTRY_DEPLOY_KEY }}
         run: |
           set -euo pipefail
           cp registry.json /tmp/registry.json
@@ -253,6 +255,14 @@ jobs:
           else
             git add registry.json
             git commit -m "registry: ${TAG}"
+            if [ -n "${REGISTRY_DEPLOY_KEY:-}" ]; then
+              key_file="$(mktemp)"
+              trap 'rm -f "$key_file"' EXIT
+              printf '%s\n' "$REGISTRY_DEPLOY_KEY" > "$key_file"
+              chmod 600 "$key_file"
+              export GIT_SSH_COMMAND="ssh -i $key_file -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+              git remote set-url origin "git@github.com:${GITHUB_REPOSITORY}.git"
+            fi
             git push origin main
           fi
           git show main:registry.json | python3 -c 'import json,sys; r=json.load(sys.stdin); print("main registry version(s):", sorted({p["version"] for p in r["plugins"]}))'

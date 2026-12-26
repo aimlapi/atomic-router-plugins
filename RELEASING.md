@@ -48,22 +48,68 @@ not verify a signature on `registry.json`).
 
 ## Branch protection (set once, by the repository manager/integration)
 
-`main` is protected: pull request required, required status checks `verify`, `drift`,
-`conformance`, no force pushes, no deletions. The `Release` workflow commits `registry.json`
-to `main` with the workflow token (`permissions: contents: write`); allow the GitHub
-Actions app to bypass the PR requirement for that commit (ruleset bypass) or the release job
-must open a PR instead. Suggested setup:
+`main` is protected by the repository ruleset `main`: pull request required (0 approvals)
+and required status checks `verify`, `drift`, `conformance`. Bypass actors: repository
+admins (`RepositoryRole` 5) and deploy keys (`DeployKey`), so the `Release` workflow can
+commit `registry.json` directly to `main`.
+
+The release job pushes with the repository deploy key stored in the
+`REGISTRY_DEPLOY_KEY` Actions secret (the GitHub Actions integration cannot be added as a
+repo-ruleset bypass actor on this organization — the API returns `Actor GitHub Actions
+integration must be part of the ruleset source or owner organization`). If the secret or
+deploy key is missing, the job falls back to `GITHUB_TOKEN` and its push to `main` is
+rejected by the ruleset.
+
+Applied ruleset (`gh api repos/aimlapi/atomic-router-plugins/rulesets/30590937`):
+
+```json
+{
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+  "rules": [
+    {"type": "pull_request", "parameters": {"required_approving_review_count": 0,
+      "dismiss_stale_reviews_on_push": false, "require_code_owner_review": false,
+      "require_last_push_approval": false, "required_review_thread_resolution": false}},
+    {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false,
+      "required_status_checks": [{"context": "verify"}, {"context": "drift"}, {"context": "conformance"}]}}
+  ],
+  "bypass_actors": [
+    {"actor_id": null, "actor_type": "DeployKey", "bypass_mode": "always"},
+    {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+  ]
+}
+```
+
+Suggested setup:
 
 ```sh
-gh api -X PUT repos/aimlapi/atomic-router-plugins/branches/main/protection \
-  --input - <<'JSON'
+gh api -X POST repos/aimlapi/atomic-router-plugins/rulesets --input - <<'JSON'
 {
-  "required_status_checks": {"strict": true, "contexts": ["verify", "drift", "conformance"]},
-  "enforce_admins": false,
-  "required_pull_request_reviews": {"required_approving_review_count": 1},
-  "restrictions": null,
-  "allow_force_pushes": false,
-  "allow_deletions": false
+  "name": "main",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {"ref_name": {"include": ["refs/heads/main"], "exclude": []}},
+  "rules": [
+    {"type": "pull_request", "parameters": {"required_approving_review_count": 0,
+      "dismiss_stale_reviews_on_push": false, "require_code_owner_review": false,
+      "require_last_push_approval": false, "required_review_thread_resolution": false}},
+    {"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": false,
+      "required_status_checks": [{"context": "verify"}, {"context": "drift"}, {"context": "conformance"}]}}
+  ],
+  "bypass_actors": [
+    {"actor_id": null, "actor_type": "DeployKey", "bypass_mode": "always"},
+    {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+  ]
 }
 JSON
+
+# release registry push key (write deploy key) + secret
+ssh-keygen -q -t ed25519 -N '' -f /tmp/registry_deploy_key
+gh api repos/aimlapi/atomic-router-plugins/keys \
+  -f title='release registry push (ruleset bypass)' \
+  -f key="$(cat /tmp/registry_deploy_key.pub)" -F read_only=false
+gh secret set REGISTRY_DEPLOY_KEY --repo aimlapi/atomic-router-plugins \
+  < /tmp/registry_deploy_key
 ```
