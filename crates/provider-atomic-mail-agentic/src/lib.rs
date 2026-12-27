@@ -300,7 +300,7 @@ fn invoke_with<T: Transport>(
             return Err(provider_error(
                 400,
                 "unsupported_surface",
-                "atomic-mail supports tool entries only",
+                "atomic-mail-agentic supports tool entries only",
             ));
         }
     }

@@ -21,7 +21,7 @@ pub(crate) const DECISION_REQUEST_SCHEMA: &str = "atomic-router.decision.request
 pub(crate) const HIREBASE_DEP: &str =
     "github:aimlapi/atomic-router-plugins:atomic_router_provider_hirebase.wasm";
 pub(crate) const ATOMIC_MAIL_DEP: &str =
-    "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail.wasm";
+    "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail_agentic.wasm";
 pub(crate) const JEV_DEP: &str =
     "github:aimlapi/atomic-router-plugins:atomic_router_provider_jev.wasm";
 

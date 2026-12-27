@@ -1,14 +1,14 @@
 # atomic-router-plugins
 
 The official plugin registry for [atomic-router](https://github.com/aimlapi/atomic-router):
-eight sandboxed WebAssembly provider plugins (`atomic-router:provider@0.4.0`), built and
+seven sandboxed WebAssembly provider plugins (`atomic-router:provider@0.4.0`), built and
 released from this repository, plus the generated `registry.json` that atomic-router reads
 as its default registry (`github:aimlapi/atomic-router-plugins`).
 
 The provider contract, WIT definition and guest SDK are vendored here (`wit/`, `sdk/`) and
 tracked against a pinned atomic-router release tag (`ROUTER_PINNED_TAG` in
 `.github/workflows/ci.yml`); a CI job diffs `wit/provider.wit` against the router's copy
-and fails on drift. Plugins require atomic-router **>= 0.5.0** (contract **0.4.0**).
+and fails on drift. Plugins require atomic-router **>= 0.6.0** (contract **0.4.0**).
 
 ## Plugins
 
@@ -18,23 +18,24 @@ and fails on drift. Plugins require atomic-router **>= 0.5.0** (contract **0.4.0
 | `fal` | `crates/provider-fal` | media; dynamic endpoint catalog + curated entries | `api_key` |
 | `monid` | `crates/provider-monid` | tools; dynamic endpoint catalog + `monid` skill | `api_key` |
 | `hirebase` | `crates/provider-hirebase` | 16 job-market tools + `hirebase` skill | `api_key` |
-| `atomic_mail` | `crates/provider-atomic-mail` | hosted Atomic Mail MCP's `mail_*` tools + `atomic-mail` skill | `api_key` |
-| `atomic_mail_agentic` | `crates/provider-atomic-mail-agentic` | the same hosted MCP tools + skill | OAuth (`oauth` setting, RFC 9728/8414 discovery, DCR, PKCE S256) |
+| `atomic_mail_agentic` | `crates/provider-atomic-mail-agentic` | hosted Atomic Mail MCP's `mail_*` tools + `atomic-mail` skill | OAuth (`oauth` setting, RFC 9728/8414 discovery, DCR, PKCE S256) |
 | `jev` | `crates/provider-jev` | decision surface; live models | `api_key` |
-| `jobs` | `crates/provider-jobs` | six `jobs_*` workflow tools + `jobs` skill | none; depends on `hirebase`, `atomic_mail`, `jev` |
+| `jobs` | `crates/provider-jobs` | six `jobs_*` workflow tools + `jobs` skill | none; depends on `hirebase`, `atomic_mail_agentic`, `jev` |
 
 `atomic-mail-agentic` talks to `https://mcp.atomicmail.ai/mcp` with an Atomic Mail account
-OAuth access token injected by the router host; `atomic-mail` keeps the inbox API-key
-auth for headless/CI use.
+OAuth access token injected by the router host. The API-key `atomic-mail` plugin from
+v0.1.0 was removed in v0.2.0 (D301): existing `atomic_mail` installs are not
+auto-migrated — remove `atomic_mail`, install `atomic_mail_agentic` and connect an
+Atomic Mail account via OAuth.
 
 ## Layout
 
 ```
-Cargo.toml                     # workspace: sdk + 8 provider crates + crates/registry-gen
+Cargo.toml                     # workspace: sdk + 7 provider crates + crates/registry-gen
 rust-toolchain.toml            # pinned toolchain (same as atomic-router)
 sdk/                           # vendored atomic-router-provider-sdk (guest bindings)
 wit/provider.wit               # vendored provider contract 0.4.0 (+ wit/deps wasi)
-crates/provider-<id>/          # the 8 plugins (sources, tests, SKILL.md, metadata)
+crates/provider-<id>/          # the 7 plugins (sources, tests, SKILL.md, metadata)
 crates/registry-gen/           # generates / checks / validates registry.json
 registry.json                  # generated index (never edit by hand)
 registry.schema.json           # JSON Schema 2020-12 for registry.json (schema 1)
@@ -56,16 +57,16 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 rustup target add wasm32-wasip2
-cargo build --release --target wasm32-wasip2 -p atomic-router-provider-openrouter  # … all 8
-cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+cargo build --release --target wasm32-wasip2 -p atomic-router-provider-openrouter  # … all 7
+cargo run -p atomic-router-registry-gen -- --tag v0.2.0 \
   --wasm-dir target/wasm32-wasip2/release --out registry.json
 # local/PR check: metadata only (ignores generated_at, sha256, size_bytes — wasm bytes are
 # build-host dependent); CI (verify) runs this
-cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+cargo run -p atomic-router-registry-gen -- --tag v0.2.0 \
   --wasm-dir target/wasm32-wasip2/release --out registry.json --check-metadata
 # strict check: every field incl. sha256/size_bytes must match the wasm bytes in --wasm-dir;
 # the release workflow runs this against the uploaded release assets
-cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+cargo run -p atomic-router-registry-gen -- --tag v0.2.0 \
   --wasm-dir target/wasm32-wasip2/release --out registry.json --check
 cargo run -p atomic-router-registry-gen -- --validate registry.json
 python3 scripts/validate_registry.py --require-jsonschema registry.json registry.schema.json

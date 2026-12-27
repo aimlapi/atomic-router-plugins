@@ -6,7 +6,6 @@ members = [
   "crates/provider-fal",
   "crates/provider-monid",
   "crates/provider-hirebase",
-  "crates/provider-atomic-mail",
   "crates/provider-atomic-mail-agentic",
   "crates/provider-jev",
   "crates/provider-jobs",
@@ -14,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Official atomic-router provider plugins"
@@ -35,7 +34,7 @@ wit-bindgen = "=0.64.1"
 # atomic-router release that supports that contract.
 [workspace.metadata.atomic-router]
 contract = "0.4.0"
-min_router_version = "0.5.0"
+min_router_version = "0.6.0"
 
 [workspace.lints.cargo]
 unused_workspace_dependencies = "warn"
