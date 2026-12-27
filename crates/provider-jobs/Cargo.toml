@@ -23,7 +23,7 @@ category = "workflow"
 tags = ["jobs", "combo"]
 homepage = "https://github.com/aimlapi/atomic-router-plugins"
 author = "aimlapi"
-dependencies = ["hirebase", "atomic_mail", "jev"]
+dependencies = ["hirebase", "atomic_mail_agentic", "jev"]
 
 [lints]
 workspace = true

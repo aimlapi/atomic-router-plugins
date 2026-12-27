@@ -1,40 +1,48 @@
 # atomic-router-plugins
 
 The official plugin registry for [atomic-router](https://github.com/aimlapi/atomic-router):
-eight sandboxed WebAssembly provider plugins (`atomic-router:provider@0.4.0`), built and
+seven sandboxed WebAssembly provider plugins (`atomic-router:provider@0.4.0`), built and
 released from this repository, plus the generated `registry.json` that atomic-router reads
 as its default registry (`github:aimlapi/atomic-router-plugins`).
 
 The provider contract, WIT definition and guest SDK are vendored here (`wit/`, `sdk/`) and
 tracked against a pinned atomic-router release tag (`ROUTER_PINNED_TAG` in
 `.github/workflows/ci.yml`); a CI job diffs `wit/provider.wit` against the router's copy
-and fails on drift. Plugins require atomic-router **>= 0.5.0** (contract **0.4.0**).
+and fails on drift. Plugins require atomic-router **>= 0.6.0** (contract **0.4.0**).
 
 ## Plugins
 
+v0.2.0 ships seven plugins (all contract `0.4.0`, router >= `0.6.0`):
+
 | id | Crate | Surfaces / catalog | Auth |
 | --- | --- | --- | --- |
-| `openrouter` | `crates/provider-openrouter` | chat, embedding; live models with pricing | `api_key` |
-| `fal` | `crates/provider-fal` | media; dynamic endpoint catalog + curated entries | `api_key` |
-| `monid` | `crates/provider-monid` | tools; dynamic endpoint catalog + `monid` skill | `api_key` |
+| `openrouter` | `crates/provider-openrouter` | 625 models across six surfaces (chat 402, embedding 42, decision 56, realtime 28, TTS 56, STT 41) with live pricing; 133 entries (70 image, 37 video, 1 3D, 13 rerank, 11 server tools, `or_video_get`); chat, embedding, decision, realtime, TTS/STT and media/tool invoke | `api_key` |
+| `fal` | `crates/provider-fal` | 1,497 endpoint entries (0 model rows; 1,435 media, 62 tool): 1,465 with their own input schema (32 generic + `schema_unavailable`), 1,447 unit-priced (50 unpriced); plus `fal_schema` and `fal_request_get` (1,499 entries total); queue flows with per-entry timeouts | `api_key` |
+| `monid` | `crates/provider-monid` | 5,300 tool entries (5,292 pinned from the public catalog: 5,285 own inspect schemas, 7 generic + `schema_unavailable`; all priced, 445 zero/free; + 8 static) and 9 embedding models; `monid` skill | `api_key` |
 | `hirebase` | `crates/provider-hirebase` | 16 job-market tools + `hirebase` skill | `api_key` |
-| `atomic_mail` | `crates/provider-atomic-mail` | hosted Atomic Mail MCP's `mail_*` tools + `atomic-mail` skill | `api_key` |
-| `atomic_mail_agentic` | `crates/provider-atomic-mail-agentic` | the same hosted MCP tools + skill | OAuth (`oauth` setting, RFC 9728/8414 discovery, DCR, PKCE S256) |
-| `jev` | `crates/provider-jev` | decision surface; live models | `api_key` |
-| `jobs` | `crates/provider-jobs` | six `jobs_*` workflow tools + `jobs` skill | none; depends on `hirebase`, `atomic_mail`, `jev` |
+| `atomic_mail_agentic` | `crates/provider-atomic-mail-agentic` | 14 hosted Atomic Mail MCP `mail_*` tools + `atomic-mail` skill | OAuth (`oauth` setting, RFC 9728/8414 discovery, DCR, PKCE S256) |
+| `jev` | `crates/provider-jev` | decision surface (`choice`, `noul`, `score`, `box`); live models | `api_key` |
+| `jobs` | `crates/provider-jobs` | six `jobs_*` workflow tools + `jobs` skill | none; depends on `hirebase`, `atomic_mail_agentic`, `jev` |
 
-`atomic-mail-agentic` talks to `https://mcp.atomicmail.ai/mcp` with an Atomic Mail account
-OAuth access token injected by the router host; `atomic-mail` keeps the inbox API-key
-auth for headless/CI use.
+`atomic_mail_agentic` is the only mail plugin: it talks to `https://mcp.atomicmail.ai/mcp`
+with an Atomic Mail account OAuth access token injected by the router host. The API-key
+`atomic_mail` plugin from v0.1.0 was removed in v0.2.0 (D301): existing `atomic_mail`
+installs are not auto-migrated — remove `atomic_mail`, install `atomic_mail_agentic` and
+connect an Atomic Mail account via OAuth.
+
+The router's bundled `aimlapi` provider (router repo, `crates/provider-aimlapi`) covers the
+full AI/ML API catalog: 448 models (chat 363, decision 12, TTS 24, STT 24, embedding 15,
+realtime 10) and 1,348 tools/media entries (371 per-model media + 968 Agent Tools + 9
+generic).
 
 ## Layout
 
 ```
-Cargo.toml                     # workspace: sdk + 8 provider crates + crates/registry-gen
+Cargo.toml                     # workspace: sdk + 7 provider crates + crates/registry-gen
 rust-toolchain.toml            # pinned toolchain (same as atomic-router)
 sdk/                           # vendored atomic-router-provider-sdk (guest bindings)
 wit/provider.wit               # vendored provider contract 0.4.0 (+ wit/deps wasi)
-crates/provider-<id>/          # the 8 plugins (sources, tests, SKILL.md, metadata)
+crates/provider-<id>/          # the 7 plugins (sources, tests, SKILL.md, metadata)
 crates/registry-gen/           # generates / checks / validates registry.json
 registry.json                  # generated index (never edit by hand)
 registry.schema.json           # JSON Schema 2020-12 for registry.json (schema 1)
@@ -56,16 +64,16 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 rustup target add wasm32-wasip2
-cargo build --release --target wasm32-wasip2 -p atomic-router-provider-openrouter  # … all 8
-cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+cargo build --release --target wasm32-wasip2 -p atomic-router-provider-openrouter  # … all 7
+cargo run -p atomic-router-registry-gen -- --tag v0.2.0 \
   --wasm-dir target/wasm32-wasip2/release --out registry.json
 # local/PR check: metadata only (ignores generated_at, sha256, size_bytes — wasm bytes are
 # build-host dependent); CI (verify) runs this
-cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+cargo run -p atomic-router-registry-gen -- --tag v0.2.0 \
   --wasm-dir target/wasm32-wasip2/release --out registry.json --check-metadata
 # strict check: every field incl. sha256/size_bytes must match the wasm bytes in --wasm-dir;
 # the release workflow runs this against the uploaded release assets
-cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+cargo run -p atomic-router-registry-gen -- --tag v0.2.0 \
   --wasm-dir target/wasm32-wasip2/release --out registry.json --check
 cargo run -p atomic-router-registry-gen -- --validate registry.json
 python3 scripts/validate_registry.py --require-jsonschema registry.json registry.schema.json

@@ -209,7 +209,7 @@ pub(crate) fn http_fetch(
 fn transport_error(message: String) -> ProviderError {
     let lower = message.to_ascii_lowercase();
     if lower.contains("timeout") || lower.contains("timed out") {
-        provider_error(504, "timeout", message)
+        provider_error(504, "upstream_timeout", message)
     } else {
         provider_error(502, "upstream_error", message)
     }
@@ -356,6 +356,17 @@ pub(crate) fn skill_frontmatter_valid_mirror(contents: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_timeouts_use_the_upstream_timeout_code() {
+        let timeout = transport_error("request timed out".to_string());
+        assert_eq!(
+            (timeout.status, timeout.code.as_str()),
+            (504, "upstream_timeout")
+        );
+        let other = transport_error("connection reset".to_string());
+        assert_eq!((other.status, other.code.as_str()), (502, "upstream_error"));
+    }
 
     #[test]
     fn sync_is_a_keyless_noop_and_catalog_is_static() {

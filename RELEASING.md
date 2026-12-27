@@ -2,8 +2,12 @@
 
 Releases are repo-wide SemVer tags `vX.Y.Z` where `X.Y.Z` equals
 `[workspace.package].version` in `Cargo.toml`. Every plugin entry in `registry.json` gets
-that tag; all eight wasm assets are uploaded to that one GitHub release. Released tags are
-immutable.
+that tag; all seven wasm assets are uploaded to that one GitHub release. Released tags are
+immutable. `v0.2.0` is the full-catalog release: 7 plugins on contract 0.4.0 requiring
+atomic-router >= 0.6.0, with `atomic_mail_agentic` as the only mail plugin (API-key
+`atomic_mail` removed, D301), openrouter 625 models + 133 entries, fal 1,497 catalog
+entries (0 models; 1,465 own schemas, 1,447 priced; + `fal_schema`/`fal_request_get`), monid
+5,300 entries + 9 embedding models.
 
 ## Checklist
 
@@ -21,10 +25,10 @@ immutable.
 6. The `Release` workflow then:
    - verifies the tag equals the workspace version and that the committed
      `registry.json` plugin versions are uniform and not newer than the tag;
-   - builds the 8 wasms (`target/wasm32-wasip2/release/atomic_router_provider_*.wasm`);
+   - builds the 7 wasms (`target/wasm32-wasip2/release/atomic_router_provider_*.wasm`);
    - writes `SHA256SUMS` (and `SHA256SUMS.minisig` when the `MINISIGN_SECRET_KEY` secret
      is configured — optional);
-   - uploads the 8 wasms, `SHA256SUMS` (+ signature) and `registry.schema.json` to the
+   - uploads the 7 wasms, `SHA256SUMS` (+ signature) and `registry.schema.json` to the
      GitHub release;
    - downloads the uploaded release assets back, runs
      `registry-gen --tag vX.Y.Z --wasm-dir <assets> --out registry.json`, validates the

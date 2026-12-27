@@ -14,7 +14,6 @@ env:
     atomic-router-provider-fal
     atomic-router-provider-monid
     atomic-router-provider-hirebase
-    atomic-router-provider-atomic-mail
     atomic-router-provider-atomic-mail-agentic
     atomic-router-provider-jev
     atomic-router-provider-jobs
@@ -23,7 +22,6 @@ env:
     atomic_router_provider_fal.wasm
     atomic_router_provider_monid.wasm
     atomic_router_provider_hirebase.wasm
-    atomic_router_provider_atomic_mail.wasm
     atomic_router_provider_atomic_mail_agentic.wasm
     atomic_router_provider_jev.wasm
     atomic_router_provider_jobs.wasm
@@ -115,7 +113,6 @@ jobs:
             target/wasm32-wasip2/release/atomic_router_provider_fal.wasm
             target/wasm32-wasip2/release/atomic_router_provider_monid.wasm
             target/wasm32-wasip2/release/atomic_router_provider_hirebase.wasm
-            target/wasm32-wasip2/release/atomic_router_provider_atomic_mail.wasm
             target/wasm32-wasip2/release/atomic_router_provider_atomic_mail_agentic.wasm
             target/wasm32-wasip2/release/atomic_router_provider_jev.wasm
             target/wasm32-wasip2/release/atomic_router_provider_jobs.wasm
@@ -219,8 +216,8 @@ jobs:
           tag = sys.argv[1]
           registry = json.load(open("registry.json"))
           assets = pathlib.Path("release-assets")
-          if len(registry["plugins"]) != 8:
-              print(f"::error::registry.json has {len(registry['plugins'])} plugins, expected 8")
+          if len(registry["plugins"]) != 7:
+              print(f"::error::registry.json has {len(registry['plugins'])} plugins, expected 7")
               sys.exit(1)
           for plugin in registry["plugins"]:
               if plugin["version"] != tag:

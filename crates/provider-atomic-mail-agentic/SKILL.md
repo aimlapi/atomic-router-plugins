@@ -6,8 +6,9 @@ description: Read and send email through the Atomic Mail inbox tools — read th
 # Atomic Mail — email inbox tools
 
 Fourteen `mail_*` MCP tools wrap an Atomic Mail hosted inbox over the router. The inbox is
-the account that owns the configured inbox API key (it may be a custom-domain key); every
-tool acts on that mailbox unless you pass `agent_id` (an `accountId` from `mail_list_agents`).
+the Atomic Mail account connected through the plugin's OAuth sign-in (it may be a
+custom-domain account); every tool acts on that mailbox unless you pass `agent_id` (an
+`accountId` from `mail_list_agents`).
 
 The plugin forwards the hosted MCP server's response content **verbatim** (and its
 `tools/list` descriptions), so the shapes are the hosted server's own. Several mail tools

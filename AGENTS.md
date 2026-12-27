@@ -21,6 +21,18 @@ Workspace for the official atomic-router provider plugins and the registry index
 - `registry.schema.json` — JSON Schema 2020-12 for `registry.json`.
 - `.github/workflows/ci.yml`, `release.yml` — CI and release automation.
 
+## Catalog (v0.2.0)
+
+All plugins use contract `0.4.0` and require atomic-router >= `0.6.0`. Full-catalog sizes
+synced from each provider (snapshot v2, per-entry 16 KiB input-schema cap, 64 MiB descriptor
+cap): `openrouter` 625 models across six surfaces + 133 entries; `fal` 1,497 catalog
+entries (0 models; 1,435 media, 62 tool; 1,465 own schemas, 1,447 priced) +
+`fal_schema`/`fal_request_get`; `monid` 5,300 entries (5,292 pinned + 8 static; 5,285 own
+schemas) + 9 embedding models. `atomic_mail_agentic` is the only mail
+plugin (OAuth; the API-key `atomic_mail` from v0.1.0 was removed in v0.2.0, D301) and
+`jobs` depends on it. The router's bundled `aimlapi` provider covers 448 models + 1,348
+entries (router repo, `crates/provider-aimlapi`).
+
 ## How to add a plugin
 
 1. Create `crates/provider-<id>/` named `atomic-router-provider-<id>` (use `-` in the
@@ -48,14 +60,14 @@ Workspace for the official atomic-router provider plugins and the registry index
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-# build all 8 wasms (one -p per crate)
-for crate in openrouter fal monid hirebase atomic-mail atomic-mail-agentic jev jobs; do
+# build all 7 wasms (one -p per crate)
+for crate in openrouter fal monid hirebase atomic-mail-agentic jev jobs; do
   cargo build --release --target wasm32-wasip2 -p "atomic-router-provider-$crate"
 done
-cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+cargo run -p atomic-router-registry-gen -- --tag v0.2.0 \
   --wasm-dir target/wasm32-wasip2/release --out registry.json --check-metadata
 # strict (all fields incl. sha256/size_bytes) only when the wasm bytes are the released ones:
-cargo run -p atomic-router-registry-gen -- --tag v0.1.0 \
+cargo run -p atomic-router-registry-gen -- --tag v0.2.0 \
   --wasm-dir target/wasm32-wasip2/release --out registry.json --check
 cargo run -p atomic-router-registry-gen -- --validate registry.json
 python3 scripts/validate_registry.py --require-jsonschema registry.json registry.schema.json
@@ -70,7 +82,9 @@ between build hosts. The strict `--check` is for the release workflow, where `--
 holds the uploaded release assets. CI also runs the conformance CLI (`atomic-router-conformance`) on every built wasm and a
 WIT drift diff against atomic-router at `ROUTER_PINNED_TAG` (env in
 `.github/workflows/ci.yml`, starts `v0.5.0`). Both steps skip gracefully while that tag is
-not yet published; before the first release they must be re-run once `v0.5.0` exists.
+not yet published; it stays `v0.5.0` through the v0.2.0 plugins release (contract 0.4.0
+is unchanged, D302) and must be bumped to `v0.6.0` once the atomic-router v0.6.0 tag
+exists, then re-run.
 
 ## Contract bump procedure
 
@@ -97,7 +111,7 @@ verified by the drift diff.
 
 See [`RELEASING.md`](./RELEASING.md). Summary: bump `[workspace.package].version` in
 `Cargo.toml` and `Cargo.lock`, commit on `main` via PR, tag `vX.Y.Z`, push the tag. The
-release workflow checks the tag matches the workspace version, builds the 8 wasms, uploads
+release workflow checks the tag matches the workspace version, builds the 7 wasms, uploads
 them with `SHA256SUMS` (+ `SHA256SUMS.minisig` when `MINISIGN_SECRET_KEY` is set) and
 `registry.schema.json`, regenerates `registry.json` against the uploaded release assets,
 verifies every sha256, and commits `registry.json` to `main`. `registry.json` is generated

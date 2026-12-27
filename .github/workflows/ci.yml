@@ -19,14 +19,15 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   # atomic-router release tag the vendored wit/ + sdk/ track (drift diff + conformance).
-  # Starts v0.5.0 at release; both jobs skip with a notice while the tag is unpublished.
-  ROUTER_PINNED_TAG: v0.5.0
+  # Stays v0.5.0 for the plugins v0.2.0 release (contract 0.4.0 is unchanged, D302); bump
+  # to v0.6.0 once the atomic-router v0.6.0 tag is published so drift/conformance run
+  # against it. Both jobs skip with a notice while the pinned tag is unpublished.
+  ROUTER_PINNED_TAG: v0.6.0
   WASM_PACKAGES: >-
     atomic-router-provider-openrouter
     atomic-router-provider-fal
     atomic-router-provider-monid
     atomic-router-provider-hirebase
-    atomic-router-provider-atomic-mail
     atomic-router-provider-atomic-mail-agentic
     atomic-router-provider-jev
     atomic-router-provider-jobs
@@ -35,7 +36,6 @@ env:
     atomic_router_provider_fal.wasm
     atomic_router_provider_monid.wasm
     atomic_router_provider_hirebase.wasm
-    atomic_router_provider_atomic_mail.wasm
     atomic_router_provider_atomic_mail_agentic.wasm
     atomic_router_provider_jev.wasm
     atomic_router_provider_jobs.wasm
@@ -188,7 +188,7 @@ jobs:
             if [ "$asset" = "atomic_router_provider_jobs.wasm" ]; then
               atomic-router-conformance "$dir/$asset" \
                 --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_hirebase.wasm=$dir/atomic_router_provider_hirebase.wasm" \
-                --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail.wasm=$dir/atomic_router_provider_atomic_mail.wasm" \
+                --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail_agentic.wasm=$dir/atomic_router_provider_atomic_mail_agentic.wasm" \
                 --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_jev.wasm=$dir/atomic_router_provider_jev.wasm"
             else
               atomic-router-conformance "$dir/$asset"

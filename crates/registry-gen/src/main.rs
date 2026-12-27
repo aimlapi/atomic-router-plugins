@@ -6,7 +6,7 @@
 //! `[package.metadata.atomic-router]` supplies the display metadata, and the built
 //! `atomic_router_provider_<id>.wasm` in `--wasm-dir` supplies `sha256` and
 //! `size_bytes`. The plugin `id` is derived from the package name
-//! (`atomic-router-provider-atomic-mail` → `atomic_mail`), which is also the asset name
+//! (`atomic-router-provider-atomic-mail-agentic` → `atomic_mail_agentic`), which is also the asset name
 //! `atomic_router_provider_<id>.wasm` and the router's `short_plugin_name` rule.
 //!
 //! Modes:
@@ -712,10 +712,10 @@ mod tests {
     #[test]
     fn accepts_a_valid_registry_with_dependencies() {
         let mut jobs = sample_plugin("jobs");
-        jobs["dependencies"] = json!(["hirebase", "atomic_mail", "jev"]);
+        jobs["dependencies"] = json!(["hirebase", "atomic_mail_agentic", "jev"]);
         let registry = sample_registry(vec![
             sample_plugin("hirebase"),
-            sample_plugin("atomic_mail"),
+            sample_plugin("atomic_mail_agentic"),
             sample_plugin("jev"),
             jobs,
         ]);
@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn entry_has_the_schema_fields_and_derives_id_from_package_name() {
         let plugin = PluginPackage {
-            id: "atomic_mail".to_string(),
+            id: "atomic_mail_agentic".to_string(),
             name: "Atomic Mail".to_string(),
             description: "Mail".to_string(),
             author: "aimlapi".to_string(),
@@ -853,12 +853,15 @@ mod tests {
             &plugin,
             "v0.1.0",
             &meta,
-            "atomic_router_provider_atomic_mail.wasm",
+            "atomic_router_provider_atomic_mail_agentic.wasm",
             &"c".repeat(64),
             42,
         );
-        assert_eq!(entry["id"], "atomic_mail");
-        assert_eq!(entry["asset"], "atomic_router_provider_atomic_mail.wasm");
+        assert_eq!(entry["id"], "atomic_mail_agentic");
+        assert_eq!(
+            entry["asset"],
+            "atomic_router_provider_atomic_mail_agentic.wasm"
+        );
         assert_eq!(entry["version"], "v0.1.0");
         assert_eq!(entry["contract"], "0.4.0");
         assert_eq!(entry["min_router_version"], "0.5.0");

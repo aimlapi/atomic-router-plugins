@@ -1,18 +1,541 @@
-//! Per-model fal input/output JSON Schemas extracted verbatim from the per-model OpenAPI
-//! (`https://fal.ai/api/openapi/queue/openapi.json?endpoint_id=<id>`, fetched 2026-12-24),
-//! `$ref`s inlined and top-level `type: object` / `additionalProperties: true` added.
+//! fal endpoint input schema extraction and compaction (D293).
+//!
+//! The expanded catalog (`GET /v1/models?limit=10&expand=openapi-3.0`) carries each
+//! endpoint's Queue OpenAPI document. The input schema is
+//! `openapi.paths["/<endpoint_id>"].post.requestBody.content["application/json"].schema`
+//! with `$ref`s inlined from `components.schemas`, the pinned `endpoint_id` field removed
+//! and the result compacted to the D293 keyword allowlist (descriptions truncated to 160
+//! scalar values, 16 KiB cap with the fallback ladder).
 
-pub(crate) const FLUX_SCHNELL_INPUT: &str = r###"{"x-fal-order-properties":["num_inference_steps","prompt","image_size","seed","guidance_scale","sync_mode","num_images","enable_safety_checker","output_format","acceleration"],"required":["prompt"],"properties":{"seed":{"description":"\n        The same seed and the same prompt given to the same version of the model\n        will output the same image every time.\n    ","anyOf":[{"type":"integer"},{"type":"null"}]},"prompt":{"description":"The prompt to generate an image from.","examples":["Extreme close-up of a single tiger eye, direct frontal view. Detailed iris and pupil. Sharp focus on eye texture and color. Natural lighting to capture authentic eye shine and depth. The word \"FLUX\" is painted over it in big, white brush strokes with visible texture."],"type":"string"},"num_inference_steps":{"maximum":12,"description":"The number of inference steps to perform.","minimum":1,"default":4,"type":"integer"},"guidance_scale":{"maximum":20,"description":"\n        The CFG (Classifier Free Guidance) scale is a measure of how close you want\n        the model to stick to your prompt when looking for a related image to show you.\n    ","minimum":1,"default":3.5,"type":"number"},"sync_mode":{"description":"If `True`, the media will be returned as a data URI and the output data won't be available in the request history.","default":false,"type":"boolean"},"num_images":{"maximum":4,"description":"The number of images to generate.","minimum":1,"default":1,"type":"integer"},"acceleration":{"description":"The speed of the generation. The higher the speed, the faster the generation.","enum":["none","regular","high"],"default":"none","type":"string"},"enable_safety_checker":{"description":"If set to true, the safety checker will be enabled. Disabling it requires account authorization; unauthorized requests are always checked, and images flagged as unsafe are returned as black images.","default":true,"type":"boolean"},"image_size":{"description":"The size of the generated image.","anyOf":[{"x-fal-order-properties":["width","height"],"properties":{"width":{"maximum":14142,"description":"The width of the generated image.","exclusiveMinimum":0,"default":512,"type":"integer"},"height":{"maximum":14142,"description":"The height of the generated image.","exclusiveMinimum":0,"default":512,"type":"integer"}},"type":"object"},{"enum":["square_hd","square","portrait_4_3","portrait_16_9","landscape_4_3","landscape_16_9"],"type":"string"}],"default":"landscape_4_3"},"output_format":{"description":"The format of the generated image.","enum":["jpeg","png"],"default":"jpeg","type":"string"}},"type":"object","additionalProperties":true}"###;
-pub(crate) const FLUX_SCHNELL_OUTPUT: &str = r###"{"x-fal-order-properties":["images","timings","seed","has_nsfw_concepts","prompt"],"required":["images","timings","seed","has_nsfw_concepts","prompt"],"properties":{"images":{"description":"The generated image files info.","items":{"x-fal-order-properties":["url","width","height","content_type"],"required":["url","width","height"],"properties":{"width":{"type":"integer"},"url":{"type":"string"},"content_type":{"anyOf":[{"type":"string"},{"type":"null"}],"default":"image/jpeg"},"height":{"type":"integer"}},"type":"object"},"type":"array"},"prompt":{"description":"The prompt used for generating the image.","type":"string"},"seed":{"description":"\n            Seed of the generated Image. It will be the same value of the one passed in the\n            input or the randomly generated that was used in case none was passed.\n        ","type":"integer"},"timings":{"additionalProperties":{"type":"number"},"type":"object"},"has_nsfw_concepts":{"description":"Whether the generated images contain NSFW concepts.","items":{"type":"boolean"},"type":"array"}},"type":"object","additionalProperties":true}"###;
-pub(crate) const IDEOGRAM_V46_EDIT_INPUT: &str = r###"{"type":"object","x-fal-order-properties":["prompt","image_url","reference_image_urls","mask_url","edit_precision","context_window","context_window_box","quality","image_size","background","num_images","seed","sync_mode","enable_safety_checker"],"properties":{"prompt":{"type":"string","examples":["A colorful storefront with a sign reading hello"],"minLength":1,"description":"The generation or editing prompt.","maxLength":10000},"enable_safety_checker":{"type":"boolean","default":true,"description":"Authorized callers may set false to request relaxed screening."},"reference_image_urls":{"type":"array","maxItems":4,"items":{"type":"string"},"description":"Up to four references plus the primary source, or three references plus the primary source and mask."},"context_window":{"type":"string","default":"none","enum":["none","auto"],"description":"Region to edit with high edit_precision. none edits the whole image at its source resolution, downscaled only to fit 4096x4096 in area; outputs larger than 2048x2048 in area are billed at the 4K price. auto requires mask_url and fits the region around the mask; an oversized mask falls back to whole-image editing. Set context_window_box instead to pick the region yourself. Localized edits preserve the original image resolution and every pixel outside the region."},"quality":{"type":"string","default":"medium","enum":["very_low","low","medium","high"],"description":"Quality tier for either edit precision. Defaults to medium."},"seed":{"anyOf":[{"type":"integer"},{"type":"null"}],"description":"Random seed. Omit to choose automatically."},"image_url":{"type":"string","description":"Primary source image to edit."},"mask_url":{"anyOf":[{"type":"string"},{"type":"null"}],"description":"Mask matching the source dimensions. Black edits, white preserves. Must contain both regions after rounding."},"context_window_box":{"anyOf":[{"type":"object","x-fal-order-properties":["x_min","y_min","x_max","y_max"],"properties":{"x_max":{"type":"integer","minimum":0,"description":"Right edge in source pixels (exclusive)."},"x_min":{"type":"integer","minimum":0,"description":"Left edge in source pixels (inclusive)."},"y_max":{"type":"integer","minimum":0,"description":"Bottom edge in source pixels (exclusive)."},"y_min":{"type":"integer","minimum":0,"description":"Top edge in source pixels (inclusive)."}},"required":["x_min","y_min","x_max","y_max"]},{"type":"null"}],"description":"Explicit region to edit with high edit_precision, in source pixels with exclusive x_max/y_max. Must lie inside the image, measure at least 256 pixels per side, cover at most 4194304 pixels, and have an aspect ratio within 1:6 and 6:1. A mask may select only pixels inside it. Cannot be combined with context_window auto. Leave unset to edit the whole image."},"num_images":{"type":"integer","maximum":8,"default":1,"minimum":1,"description":"Number of images to generate."},"background":{"anyOf":[{"type":"string","enum":["transparent","opaque"]},{"type":"null"}],"description":"Regular edits only. transparent returns an image with an alpha channel; opaque forces a solid background. Leave unset for the model default."},"image_size":{"default":"auto","anyOf":[{"type":"object","x-fal-order-properties":["width","height"],"properties":{"width":{"type":"integer","maximum":14142,"default":512,"exclusiveMinimum":0,"description":"The width of the generated image."},"height":{"type":"integer","maximum":14142,"default":512,"exclusiveMinimum":0,"description":"The height of the generated image."}}},{"type":"string","enum":["auto","square","square_hd","portrait_4_3","landscape_4_3","portrait_16_9","landscape_16_9"]}],"description":"auto preserves source geometry. Only unmasked regular edits accept named presets or custom sizes: dimensions >=256, multiples of 32, at most 4096 per side, ratio <=6:1. very_low quality rejects a custom size larger than 2048x2048 in area. Named presets use standard fal dimensions. Outputs larger than 2048x2048 in area are billed at the 4K price."},"sync_mode":{"type":"boolean","default":false,"description":"Return image data directly in the response."},"edit_precision":{"type":"string","default":"regular","enum":["regular","high"],"description":"regular uses Generate; high uses Precise Edit with unchanged-pixel restoration. Both always prepare structured edit instructions."}},"required":["prompt","image_url"],"additionalProperties":true}"###;
-pub(crate) const IDEOGRAM_V46_EDIT_OUTPUT: &str = r###"{"type":"object","x-fal-order-properties":["images","seed"],"properties":{"images":{"type":"array","examples":[[{"url":"https://v3.fal.media/files/penguin/lHdRabS80guysb8Zw1kul_image.png"}]],"items":{"type":"object","x-fal-order-properties":["url","content_type","file_name","file_size"],"properties":{"file_size":{"examples":[4404019],"anyOf":[{"type":"integer"},{"type":"null"}],"description":"The size of the file in bytes."},"file_name":{"examples":["z9RV14K95DvU.png"],"anyOf":[{"type":"string"},{"type":"null"}],"description":"The name of the file. It will be auto-generated if not provided."},"content_type":{"examples":["image/png"],"anyOf":[{"type":"string"},{"type":"null"}],"description":"The mime type of the file."},"url":{"type":"string","description":"The URL where the file can be downloaded from."}},"required":["url"]}},"seed":{"type":"integer","examples":[123456],"description":"Seed used for the random number generator"}},"required":["images","seed"],"additionalProperties":true}"###;
-pub(crate) const PIXVERSE_V6_TEXT_TO_VIDEO_INPUT: &str = r###"{"type":"object","x-fal-order-properties":["prompt","aspect_ratio","resolution","duration","negative_prompt","style","seed","generate_audio_switch","generate_multi_clip_switch","thinking_type","enable_safety_checker"],"properties":{"prompt":{"type":"string","examples":["Epic low-cut camera capture of a girl clad in ultraviolet threads, Peter Max art style depiction, luminous diamond skin glistening under a vast moon's radiance, embodied in a superhuman flight among mystical ruins, symbolizing a deity's ritual ascent, hyper-detailed"],"description":"Text prompt for the video generation. Limited to 2048 UTF-8 encoded bytes. Because the limit counts bytes rather than characters, emoji and non-Latin or accented characters (which use multiple bytes each) can push a visually short prompt over the cap."},"enable_safety_checker":{"type":"boolean","default":true,"description":"Authorized callers may set false to request relaxed screening."},"negative_prompt":{"type":"string","examples":["blurry, low quality, low resolution, pixelated, noisy, grainy, out of focus, poorly lit, poorly exposed, poorly composed, poorly framed, poorly cropped, poorly color corrected, poorly color graded"],"default":"","description":"Negative prompt to be used for the generation. Limited to 2048 UTF-8 encoded bytes. Because the limit counts bytes rather than characters, emoji and non-Latin or accented characters (which use multiple bytes each) can push a visually short prompt over the cap."},"style":{"anyOf":[{"type":"string","enum":["anime","3d_animation","clay","comic","cyberpunk"]},{"type":"null"}],"description":"The style of the generated video"},"seed":{"anyOf":[{"type":"integer"},{"type":"null"}],"description":"\n            The same seed and the same prompt given to the same version of the model\n            will output the same video every time.\n        "},"duration":{"type":"integer","maximum":15,"default":5,"minimum":1,"description":"The duration of the generated video in seconds. v6 supports values from 1 to 15 seconds"},"generate_multi_clip_switch":{"type":"boolean","default":false,"description":"Enable multi-clip generation with dynamic camera changes"},"aspect_ratio":{"type":"string","default":"16:9","enum":["16:9","4:3","1:1","3:4","9:16","2:3","3:2","21:9"],"description":"The aspect ratio of the generated video"},"generate_audio_switch":{"type":"boolean","default":false,"description":"Enable audio generation (BGM, SFX, dialogue)"},"thinking_type":{"anyOf":[{"type":"string","enum":["enabled","disabled","auto"]},{"type":"null"}],"description":"Prompt optimization mode: 'enabled' to optimize, 'disabled' to turn off, 'auto' for model decision"},"resolution":{"type":"string","default":"720p","enum":["360p","540p","720p","1080p"],"description":"The resolution of the generated video"}},"required":["prompt"],"additionalProperties":true}"###;
-pub(crate) const PIXVERSE_V6_TEXT_TO_VIDEO_OUTPUT: &str = r###"{"type":"object","x-fal-order-properties":["video"],"properties":{"video":{"type":"object","x-fal-order-properties":["url","content_type","file_name","file_size"],"properties":{"file_size":{"examples":[4404019],"anyOf":[{"type":"integer"},{"type":"null"}],"description":"The size of the file in bytes."},"file_name":{"examples":["z9RV14K95DvU.png"],"anyOf":[{"type":"string"},{"type":"null"}],"description":"The name of the file. It will be auto-generated if not provided."},"content_type":{"examples":["image/png"],"anyOf":[{"type":"string"},{"type":"null"}],"description":"The mime type of the file."},"url":{"type":"string","description":"The URL where the file can be downloaded from."}},"required":["url"],"examples":[{"file_size":5485412,"file_name":"output.mp4","content_type":"video/mp4","url":"https://storage.googleapis.com/falserverless/model_tests/video_models/output-4.mp4"}],"description":"The generated video"}},"required":["video"],"additionalProperties":true}"###;
-pub(crate) const HEYGEN_VOICE_TURBO_INPUT: &str = r###"{"x-fal-order-properties":["text","voice","reference_audio_url","language","expressiveness_boost","enable_safety_checker"],"required":["text"],"properties":{"text":{"minLength":1,"examples":["Hello! This is HeyGen Voice, speaking on fal."],"maxLength":5000,"description":"The text to speak.","type":"string"},"enable_safety_checker":{"default":true,"description":"Authorized callers may set false to request relaxed screening.","type":"boolean"},"language":{"anyOf":[{"enum":["ar","be","bg","ca","cs","da","de","el","en","es","fa","fi","fr","he","hi","hr","hu","id","it","ja","ko","mk","ms","nl","pl","pt","ro","ru","sk","sl","sr","sv","ta","th","tl","tr","uk","vi","zh"],"type":"string"},{"type":"null"}],"description":"Language of the text. Detected from the text when omitted."},"expressiveness_boost":{"maximum":1,"default":1,"minimum":0,"description":"How expressive the delivery is.","type":"number"},"voice":{"enum":["Jonah","Nadine","Tabitha","Soren","Elowen","Vincent","Jocelyn","Marielle","Corinne","Lucian","Kieran","Hugh","Noelle","Bram","Ewan","Iona","Cecily","Simon","Weston","Felicity","Gareth","Rory","Meredith","Sabrina"],"default":"Jonah","description":"HeyGen public voice. Ignored when reference_audio_url is set.","type":"string"},"reference_audio_url":{"anyOf":[{"type":"string"},{"type":"null"}],"description":"Recording of a single speaker to clone instead of using a public voice. Only the first 3 minutes are used."}},"type":"object","additionalProperties":true}"###;
-pub(crate) const HEYGEN_VOICE_TURBO_OUTPUT: &str = r###"{"x-fal-order-properties":["audio","duration"],"required":["audio","duration"],"properties":{"audio":{"x-fal-order-properties":["url","content_type","file_name","file_size"],"required":["url"],"properties":{"content_type":{"anyOf":[{"type":"string"},{"type":"null"}],"examples":["image/png"],"description":"The mime type of the file."},"file_name":{"anyOf":[{"type":"string"},{"type":"null"}],"examples":["z9RV14K95DvU.png"],"description":"The name of the file. It will be auto-generated if not provided."},"file_size":{"anyOf":[{"type":"integer"},{"type":"null"}],"examples":[4404019],"description":"The size of the file in bytes."},"url":{"description":"The URL where the file can be downloaded from.","type":"string"}},"type":"object","description":"Generated speech as a 44.1 kHz WAV file."},"duration":{"description":"Duration of the audio in seconds.","type":"number"}},"type":"object","additionalProperties":true}"###;
-pub(crate) const COHERE_TRANSCRIBE_INPUT: &str = r###"{"properties":{"audio_url":{"description":"URL of the audio file to transcribe. Supported formats: mp3, mp4, mpeg, mpga, m4a, wav, webm, ogg, flac.","type":"string","examples":["https://storage.googleapis.com/falserverless/model_tests/whisper/dinner_conversation.mp3"]},"max_new_tokens":{"maximum":1014,"description":"Maximum number of tokens to generate per audio chunk.","type":"integer","default":256,"minimum":1},"punctuation":{"description":"Whether to include punctuation and capitalization in the output.","type":"boolean","default":true},"language":{"description":"Language of the audio (ISO 639-1 code). Supported: en, fr, de, it, es, pt, el, nl, pl, zh, ja, ko, vi, ar.","type":"string","default":"en","enum":["en","fr","de","it","es","pt","el","nl","pl","zh","ja","ko","vi","ar"]}},"type":"object","required":["audio_url"],"x-fal-order-properties":["audio_url","language","punctuation","max_new_tokens"],"additionalProperties":true}"###;
-pub(crate) const COHERE_TRANSCRIBE_OUTPUT: &str = r###"{"properties":{"text":{"description":"Transcribed text from the audio file.","type":"string"},"timings":{"description":"Performance timing breakdown in seconds.","additionalProperties":{"type":"number"},"type":"object"}},"type":"object","required":["text"],"x-fal-order-properties":["text","timings"],"additionalProperties":true}"###;
-pub(crate) const ESRGAN_INPUT: &str = r###"{"x-fal-order-properties":["image_url","scale","tile","face","model","output_format"],"required":["image_url"],"type":"object","properties":{"tile":{"default":0,"type":"integer","description":"Tile size. Default is 0, that is no tile. When encountering the out-of-GPU-memory issue, please specify it, e.g., 400 or 200"},"face":{"default":false,"type":"boolean","description":"Upscaling a face"},"scale":{"minimum":1,"default":2,"type":"number","description":"Rescaling factor","maximum":8},"image_url":{"examples":["https://storage.googleapis.com/falserverless/model_tests/remove_background/elephant.jpg","https://storage.googleapis.com/falserverless/gallery/blue-bird.jpeg","https://storage.googleapis.com/falserverless/model_tests/upscale/image%20(8).png"],"type":"string","description":"Url to input image"},"model":{"default":"RealESRGAN_x4plus","type":"string","description":"Model to use for upscaling","enum":["RealESRGAN_x4plus","RealESRGAN_x2plus","RealESRGAN_x4plus_anime_6B","RealESRGAN_x4_v3","RealESRGAN_x4_wdn_v3","RealESRGAN_x4_anime_v3"]},"output_format":{"default":"png","type":"string","description":"Output image format (png or jpeg)","enum":["png","jpeg"]}},"additionalProperties":true}"###;
-pub(crate) const ESRGAN_OUTPUT: &str = r###"{"x-fal-order-properties":["image"],"required":["image"],"type":"object","properties":{"image":{"properties":{"content_type":{"examples":["image/png"],"description":"The mime type of the file.","anyOf":[{"type":"string"},{"type":"null"}]},"url":{"type":"string","description":"The URL where the file can be downloaded from."},"file_size":{"examples":[4404019],"description":"The size of the file in bytes.","anyOf":[{"type":"integer"},{"type":"null"}]},"file_name":{"examples":["z9RV14K95DvU.png"],"description":"The name of the file. It will be auto-generated if not provided.","anyOf":[{"type":"string"},{"type":"null"}]},"width":{"examples":[1024],"description":"The width of the image in pixels.","anyOf":[{"type":"integer"},{"type":"null"}]},"height":{"examples":[1024],"description":"The height of the image in pixels.","anyOf":[{"type":"integer"},{"type":"null"}]}},"x-fal-order-properties":["url","content_type","file_name","file_size","width","height"],"required":["url"],"type":"object","description":"Upscaled image"}},"additionalProperties":true}"###;
-pub(crate) const REMBG_INPUT: &str = r###"{"properties":{"crop_to_bbox":{"description":"\n            If set to true, the resulting image be cropped to a bounding box around the subject\n        ","type":"boolean","default":false},"image_url":{"description":"Input image url.","examples":["https://storage.googleapis.com/falserverless/model_tests/remove_background/elephant.jpg"],"type":"string"},"sync_mode":{"description":"If `True`, the media will be returned as a data URI and the output data won't be available in the request history.","type":"boolean","default":false}},"required":["image_url"],"x-fal-order-properties":["image_url","sync_mode","crop_to_bbox"],"type":"object","additionalProperties":true}"###;
-pub(crate) const REMBG_OUTPUT: &str = r###"{"properties":{"image":{"description":"Background removed image.","required":["url"],"properties":{"file_name":{"description":"The name of the file. It will be auto-generated if not provided.","anyOf":[{"type":"string"},{"type":"null"}],"examples":["z9RV14K95DvU.png"]},"content_type":{"description":"The mime type of the file.","anyOf":[{"type":"string"},{"type":"null"}],"examples":["image/png"]},"width":{"description":"The width of the image in pixels.","anyOf":[{"type":"integer"},{"type":"null"}],"examples":[1024]},"url":{"description":"The URL where the file can be downloaded from.","type":"string"},"file_size":{"description":"The size of the file in bytes.","anyOf":[{"type":"integer"},{"type":"null"}],"examples":[4404019]},"height":{"description":"The height of the image in pixels.","anyOf":[{"type":"integer"},{"type":"null"}],"examples":[1024]}},"x-fal-order-properties":["url","content_type","file_name","file_size","width","height"],"type":"object"}},"required":["image"],"x-fal-order-properties":["image"],"type":"object","additionalProperties":true}"###;
+use serde_json::{Map, Value};
+
+/// Host per-entry input schema cap (D293/D297).
+pub(crate) const MAX_INPUT_SCHEMA_BYTES: usize = 16 * 1024;
+/// Descriptions are truncated to this many Unicode scalar values (D293).
+pub(crate) const MAX_SCHEMA_DESCRIPTION_CHARS: usize = 160;
+/// Pinned target field removed from every object level (D293).
+const PINNED_FIELD: &str = "endpoint_id";
+
+/// Allowed JSON Schema keywords after compaction (D293).
+fn keyword_allowed(keyword: &str) -> bool {
+    matches!(
+        keyword,
+        "type"
+            | "properties"
+            | "required"
+            | "enum"
+            | "items"
+            | "additionalProperties"
+            | "minimum"
+            | "maximum"
+            | "minLength"
+            | "maxLength"
+            | "minItems"
+            | "maxItems"
+            | "default"
+            | "anyOf"
+            | "oneOf"
+            | "allOf"
+            | "const"
+            | "nullable"
+            | "format"
+            | "pattern"
+            | "description"
+    )
+}
+
+/// Step 3 of the D293 ladder drops these keywords on top of `description`.
+fn minimal_keyword_allowed(keyword: &str) -> bool {
+    matches!(
+        keyword,
+        "type"
+            | "properties"
+            | "required"
+            | "enum"
+            | "items"
+            | "additionalProperties"
+            | "anyOf"
+            | "oneOf"
+            | "allOf"
+            | "const"
+    )
+}
+
+/// Compaction mode: 0 = descriptions ≤160 chars; 1 = drop descriptions; 2 = structural
+/// keywords only (D293 ladder steps 1–3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompactionMode {
+    WithDescriptions,
+    NoDescriptions,
+    Minimal,
+}
+
+/// The outcome of extracting one endpoint's input schema from its expanded OpenAPI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SchemaExtraction {
+    /// A compacted input schema (≤16 KiB) ready for `manifest.input_schema`.
+    Schema(String),
+    /// The endpoint has an OpenAPI document but no POST request body (7 realtime endpoints):
+    /// generic schema + `realtime` + `schema_unavailable`.
+    NoPost,
+    /// `openapi.error` or a malformed document: generic schema + `schema_unavailable`.
+    Unavailable,
+    /// The compaction ladder could not fit 16 KiB: generic schema + `schema_unavailable`.
+    Oversize,
+    /// A `$ref` could not be resolved: generic schema + `schema_unavailable`.
+    UnresolvedRef,
+}
+
+/// The provider generic object input schema naming the pinned endpoint (D293 step 4).
+pub(crate) fn generic_input_schema(endpoint_id: &str) -> String {
+    let mut object = Map::new();
+    object.insert("type".to_string(), Value::String("object".to_string()));
+    object.insert("additionalProperties".to_string(), Value::Bool(true));
+    object.insert(
+        "description".to_string(),
+        Value::String(format!(
+            "Generic object input for fal endpoint {endpoint_id}; call fal_schema with this endpoint_id for the raw Queue OpenAPI schema."
+        )),
+    );
+    Value::Object(object).to_string()
+}
+
+/// Extracts the compacted input schema from an expanded model's `openapi` document.
+pub(crate) fn extract_input_schema(endpoint_id: &str, openapi: &Value) -> SchemaExtraction {
+    let Some(document) = openapi.as_object() else {
+        return SchemaExtraction::Unavailable;
+    };
+    if document.get("error").is_some_and(|error| !error.is_null()) {
+        return SchemaExtraction::Unavailable;
+    }
+    let empty = Map::new();
+    let paths = document
+        .get("paths")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let path = format!("/{endpoint_id}");
+    let Some(post) = paths
+        .get(&path)
+        .and_then(Value::as_object)
+        .and_then(|item| item.get("post"))
+        .and_then(Value::as_object)
+    else {
+        return SchemaExtraction::NoPost;
+    };
+    let Some(schema) = post
+        .get("requestBody")
+        .and_then(Value::as_object)
+        .and_then(|body| body.get("content"))
+        .and_then(Value::as_object)
+        .and_then(|content| content.get("application/json"))
+        .and_then(Value::as_object)
+        .and_then(|media| media.get("schema"))
+    else {
+        return SchemaExtraction::NoPost;
+    };
+    let components = document
+        .get("components")
+        .and_then(Value::as_object)
+        .and_then(|components| components.get("schemas"))
+        .and_then(Value::as_object);
+    let mut stack: Vec<String> = Vec::new();
+    let inlined = match inline_refs(schema, components, &mut stack) {
+        Ok(value) => value,
+        Err(()) => return SchemaExtraction::UnresolvedRef,
+    };
+    let stripped = strip_pinned_field(&inlined);
+    let Some(mut root) = stripped.as_object().cloned() else {
+        return SchemaExtraction::Unavailable;
+    };
+    if !root.contains_key("type") && root.contains_key("properties") {
+        root.insert("type".to_string(), Value::String("object".to_string()));
+    }
+    if root.get("type").and_then(Value::as_str) != Some("object") {
+        return SchemaExtraction::Unavailable;
+    }
+    let root_value = Value::Object(root);
+    for mode in [
+        CompactionMode::WithDescriptions,
+        CompactionMode::NoDescriptions,
+        CompactionMode::Minimal,
+    ] {
+        let compacted = compact_schema(&root_value, mode);
+        if let Ok(text) = serde_json::to_string(&compacted)
+            && text.len() <= MAX_INPUT_SCHEMA_BYTES
+        {
+            return SchemaExtraction::Schema(text);
+        }
+    }
+    SchemaExtraction::Oversize
+}
+
+/// Resolves every `$ref` against `components.schemas`. An unresolvable ref is an error; a
+/// recursive ref is replaced by a permissive object schema.
+fn inline_refs(
+    node: &Value,
+    components: Option<&Map<String, Value>>,
+    stack: &mut Vec<String>,
+) -> Result<Value, ()> {
+    match node {
+        Value::Object(object) => {
+            if let Some(reference) = object.get("$ref").and_then(Value::as_str) {
+                let name = reference.strip_prefix("#/components/schemas/").ok_or(())?;
+                let target = components.and_then(|schemas| schemas.get(name)).ok_or(())?;
+                if stack.iter().any(|seen| seen == name) {
+                    return Ok(serde_json::json!({
+                        "type": "object",
+                        "additionalProperties": true
+                    }));
+                }
+                stack.push(name.to_string());
+                let resolved = inline_refs(target, components, stack);
+                stack.pop();
+                let mut resolved = resolved?;
+                // OpenAPI 3.1 allows sibling keywords next to `$ref`; they override.
+                let siblings: Vec<(&String, &Value)> = object
+                    .iter()
+                    .filter(|(key, _)| key.as_str() != "$ref")
+                    .collect();
+                if !siblings.is_empty()
+                    && let Some(resolved_object) = resolved.as_object_mut()
+                {
+                    for (key, value) in siblings {
+                        resolved_object.insert(key.clone(), inline_refs(value, components, stack)?);
+                    }
+                }
+                return Ok(resolved);
+            }
+            let mut out = Map::new();
+            for (key, value) in object {
+                out.insert(key.clone(), inline_refs(value, components, stack)?);
+            }
+            Ok(Value::Object(out))
+        }
+        Value::Array(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(inline_refs(item, components, stack)?);
+            }
+            Ok(Value::Array(out))
+        }
+        other => Ok(other.clone()),
+    }
+}
+
+/// Removes the pinned target field (`endpoint_id`) from every `properties` object and
+/// every `required` array, recursively (D293).
+fn strip_pinned_field(node: &Value) -> Value {
+    match node {
+        Value::Object(object) => {
+            let mut out = Map::new();
+            for (key, value) in object {
+                match (key.as_str(), value) {
+                    ("properties", Value::Object(properties)) => {
+                        let mut filtered = Map::new();
+                        for (name, schema) in properties {
+                            if name != PINNED_FIELD {
+                                filtered.insert(name.clone(), strip_pinned_field(schema));
+                            }
+                        }
+                        out.insert(key.clone(), Value::Object(filtered));
+                    }
+                    ("required", Value::Array(items)) => {
+                        let filtered: Vec<Value> = items
+                            .iter()
+                            .filter(|item| item.as_str() != Some(PINNED_FIELD))
+                            .map(strip_pinned_field)
+                            .collect();
+                        out.insert(key.clone(), Value::Array(filtered));
+                    }
+                    _ => {
+                        out.insert(key.clone(), strip_pinned_field(value));
+                    }
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(strip_pinned_field).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Compacts a schema to the D293 allowlist at the given ladder step.
+pub(crate) fn compact_schema(node: &Value, mode: CompactionMode) -> Value {
+    let Value::Object(object) = node else {
+        return node.clone();
+    };
+    let mut out = Map::new();
+    for (key, value) in object {
+        if !keyword_allowed(key) {
+            continue;
+        }
+        if mode == CompactionMode::Minimal && !minimal_keyword_allowed(key) {
+            continue;
+        }
+        if key == "description" {
+            if mode != CompactionMode::WithDescriptions {
+                continue;
+            }
+            if let Some(text) = value.as_str() {
+                let truncated: String = text.chars().take(MAX_SCHEMA_DESCRIPTION_CHARS).collect();
+                out.insert(key.clone(), Value::String(truncated));
+            }
+            continue;
+        }
+        let compacted = match (key.as_str(), value) {
+            ("properties", Value::Object(properties)) => {
+                let mut mapped = Map::new();
+                for (name, child) in properties {
+                    mapped.insert(name.clone(), compact_schema(child, mode));
+                }
+                Value::Object(mapped)
+            }
+            ("anyOf" | "oneOf" | "allOf", Value::Array(items)) => Value::Array(
+                items
+                    .iter()
+                    .map(|item| compact_schema(item, mode))
+                    .collect(),
+            ),
+            ("items" | "additionalProperties", Value::Object(_)) => compact_schema(value, mode),
+            _ => value.clone(),
+        };
+        out.insert(key.clone(), compacted);
+    }
+    Value::Object(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn extraction(value: &Value) -> SchemaExtraction {
+        extract_input_schema("acme/model", value)
+    }
+
+    #[test]
+    fn inlines_refs_strips_pinned_field_and_allowlists_keywords() {
+        let document = json!({
+            "paths": {
+                "/acme/model": {
+                    "post": {
+                        "requestBody": {
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/Input"}
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "components": {
+                "schemas": {
+                    "Input": {
+                        "type": "object",
+                        "title": "Input",
+                        "x-fal-order-properties": ["prompt"],
+                        "required": ["prompt", "endpoint_id"],
+                        "properties": {
+                            "prompt": {
+                                "type": "string",
+                                "title": "Prompt",
+                                "description": "x".repeat(300),
+                                "examples": ["hi"]
+                            },
+                            "endpoint_id": {"type": "string"},
+                            "nested": {"$ref": "#/components/schemas/Nested"}
+                        }
+                    },
+                    "Nested": {
+                        "type": "object",
+                        "required": ["endpoint_id", "width"],
+                        "properties": {
+                            "endpoint_id": {"type": "string"},
+                            "width": {"type": "integer", "minimum": 1, "maximum": 10}
+                        }
+                    }
+                }
+            }
+        });
+        let SchemaExtraction::Schema(text) = extraction(&document) else {
+            panic!("expected schema, got {:?}", extraction(&document));
+        };
+        assert!(text.len() <= MAX_INPUT_SCHEMA_BYTES);
+        let schema: Value = serde_json::from_str(&text).expect("schema JSON");
+        assert_eq!(schema["type"], "object");
+        assert_eq!(schema["required"], json!(["prompt"]));
+        assert!(schema["properties"].get("endpoint_id").is_none());
+        assert_eq!(schema["properties"]["prompt"]["type"], "string");
+        assert!(
+            schema["properties"]["prompt"]["description"]
+                .as_str()
+                .expect("description")
+                .chars()
+                .count()
+                == 160
+        );
+        assert!(schema["properties"]["prompt"].get("title").is_none());
+        assert!(schema["properties"]["prompt"].get("examples").is_none());
+        assert!(schema.get("title").is_none());
+        assert!(schema.get("x-fal-order-properties").is_none());
+        let nested = &schema["properties"]["nested"];
+        assert_eq!(nested["required"], json!(["width"]));
+        assert!(nested["properties"].get("endpoint_id").is_none());
+        assert_eq!(nested["properties"]["width"]["minimum"], 1);
+    }
+
+    #[test]
+    fn classifies_openapi_errors_missing_post_unresolved_refs_and_non_objects() {
+        assert_eq!(
+            extraction(&json!({"error": {"code": "expansion_failed"}})),
+            SchemaExtraction::Unavailable
+        );
+        assert_eq!(extraction(&json!({"paths": {}})), SchemaExtraction::NoPost);
+        assert_eq!(
+            extraction(&json!({
+                "paths": {"/acme/model": {"post": {"responses": {}}}}
+            })),
+            SchemaExtraction::NoPost
+        );
+        assert_eq!(
+            extraction(&json!({
+                "paths": {"/acme/model": {"post": {"requestBody": {"content": {
+                    "application/json": {"schema": {"$ref": "#/components/schemas/Missing"}}
+                }}}}}
+            })),
+            SchemaExtraction::UnresolvedRef
+        );
+        assert_eq!(
+            extraction(&json!({
+                "paths": {"/acme/model": {"post": {"requestBody": {"content": {
+                    "application/json": {"schema": {"type": "array"}}
+                }}}}}
+            })),
+            SchemaExtraction::Unavailable
+        );
+        assert_eq!(extraction(&json!(null)), SchemaExtraction::Unavailable);
+    }
+
+    #[test]
+    fn recursive_refs_become_permissive_objects() {
+        let document = json!({
+            "paths": {"/acme/model": {"post": {"requestBody": {"content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/Node"}}
+            }}}}},
+            "components": {"schemas": {"Node": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "children": {
+                        "type": "array",
+                        "items": {"$ref": "#/components/schemas/Node"}
+                    }
+                }
+            }}}
+        });
+        let SchemaExtraction::Schema(text) = extraction(&document) else {
+            panic!("expected schema");
+        };
+        let schema: Value = serde_json::from_str(&text).expect("schema");
+        assert_eq!(
+            schema["properties"]["children"]["items"],
+            json!({"type": "object", "additionalProperties": true})
+        );
+    }
+
+    #[test]
+    fn fallback_ladder_drops_descriptions_then_constraints_then_generic() {
+        let tail = "y".repeat(200);
+        let mut properties = Map::new();
+        for index in 0..70 {
+            properties.insert(
+                format!("field_{index}"),
+                json!({
+                    "type": "string",
+                    "description": tail.clone(),
+                    "default": "a-default-value-that-is-fairly-long",
+                    "minLength": 0,
+                    "maxLength": 100,
+                    "pattern": "^[a-z]+$"
+                }),
+            );
+        }
+        let schema = json!({
+            "type": "object",
+            "description": tail.clone(),
+            "properties": properties
+        });
+        let with_desc = compact_schema(&schema, CompactionMode::WithDescriptions);
+        let no_desc = compact_schema(&schema, CompactionMode::NoDescriptions);
+        let minimal = compact_schema(&schema, CompactionMode::Minimal);
+        let size = |value: &Value| serde_json::to_string(value).expect("json").len();
+        assert!(size(&with_desc) > MAX_INPUT_SCHEMA_BYTES);
+        assert!(size(&no_desc) < size(&with_desc));
+        assert!(size(&minimal) < size(&no_desc));
+        assert!(
+            no_desc["properties"]["field_0"]
+                .get("description")
+                .is_none()
+        );
+        assert_eq!(
+            no_desc["properties"]["field_0"]["default"],
+            "a-default-value-that-is-fairly-long"
+        );
+        assert!(minimal["properties"]["field_0"].get("default").is_none());
+        assert!(minimal["properties"]["field_0"].get("pattern").is_none());
+        assert_eq!(minimal["properties"]["field_0"]["minLength"], Value::Null);
+
+        // Step 2 (no descriptions) fits the synthetic schema.
+        let document = json!({
+            "paths": {"/acme/model": {"post": {"requestBody": {"content": {
+                "application/json": {"schema": schema.clone()}
+            }}}}}
+        });
+        let SchemaExtraction::Schema(text) = extraction(&document) else {
+            panic!("expected schema");
+        };
+        assert!(text.len() <= MAX_INPUT_SCHEMA_BYTES);
+        let emitted: Value = serde_json::from_str(&text).expect("schema");
+        assert!(
+            emitted["properties"]["field_0"]
+                .get("description")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn oversized_schema_after_the_ladder_is_oversize_and_generic_names_endpoint() {
+        let mut properties = Map::new();
+        for index in 0..400 {
+            properties.insert(
+                format!("field_{index}"),
+                json!({
+                    "type": "string",
+                    "enum": (0..20).map(|n| format!("value-{n}-{index}")).collect::<Vec<_>>(),
+                    "description": "z".repeat(200),
+                    "minimum": 1,
+                    "maximum": 10
+                }),
+            );
+        }
+        let document = json!({
+            "paths": {"/acme/model": {"post": {"requestBody": {"content": {
+                "application/json": {"schema": {"type": "object", "properties": properties}}
+            }}}}}
+        });
+        assert_eq!(extraction(&document), SchemaExtraction::Oversize);
+
+        let generic = generic_input_schema("acme/model");
+        let value: Value = serde_json::from_str(&generic).expect("generic JSON");
+        assert_eq!(value["type"], "object");
+        assert_eq!(value["additionalProperties"], true);
+        assert!(
+            value["description"]
+                .as_str()
+                .expect("description")
+                .contains("acme/model")
+        );
+        assert!(generic.len() <= MAX_INPUT_SCHEMA_BYTES);
+    }
+}
