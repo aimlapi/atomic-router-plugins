@@ -3,7 +3,7 @@
 //! Six `jobs_*` workflow tools and the bundled `jobs` skill over three declared
 //! dependencies called through `call-plugin` (D148):
 //! `github:aimlapi/atomic-router-plugins:atomic_router_provider_hirebase.wasm`,
-//! `github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail.wasm` and
+//! `github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail_agentic.wasm` and
 //! `github:aimlapi/atomic-router-plugins:atomic_router_provider_jev.wasm`. No settings, no
 //! hosts, static catalog (`catalog_ttl_s = 0`), local state under `/data`
 //! (`profile.json`, `resume.md`, `applications.jsonl`, plus private caches).
@@ -247,7 +247,7 @@ mod tests {
             descriptor.dependencies,
             vec![
                 "github:aimlapi/atomic-router-plugins:atomic_router_provider_hirebase.wasm",
-                "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail.wasm",
+                "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail_agentic.wasm",
                 "github:aimlapi/atomic-router-plugins:atomic_router_provider_jev.wasm",
             ]
         );
@@ -281,6 +281,35 @@ mod tests {
         }
         // First entry is the free, dependency-free profile read (conformance first call).
         assert_eq!(descriptor.entries[0].manifest.name, "jobs_profile");
+    }
+
+    #[test]
+    fn atomic_mail_dependency_is_the_oauth_plugin() {
+        // D301: the API-key atomic-mail plugin is removed; jobs depends on atomic_mail_agentic.
+        assert_eq!(
+            ATOMIC_MAIL_DEP,
+            "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail_agentic.wasm"
+        );
+        let dependencies = descriptor().dependencies;
+        assert!(
+            dependencies.iter().any(|dep| dep == ATOMIC_MAIL_DEP),
+            "descriptor dependencies must include {ATOMIC_MAIL_DEP}"
+        );
+        assert!(
+            !dependencies
+                .iter()
+                .any(|dep| dep.ends_with("atomic_router_provider_atomic_mail.wasm")),
+            "the removed API-key atomic_mail asset must not be referenced"
+        );
+        let manifest = include_str!("../Cargo.toml");
+        assert!(
+            manifest.contains("dependencies = [\"hirebase\", \"atomic_mail_agentic\", \"jev\"]"),
+            "Cargo.toml metadata must declare atomic_mail_agentic"
+        );
+        assert!(
+            !manifest.contains("\"atomic_mail\""),
+            "Cargo.toml metadata must not declare the removed atomic_mail id"
+        );
     }
 
     #[test]

@@ -1,28 +1,9 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-27T02:47:35Z",
+  "generated_at": "2026-12-27T14:44:50Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
-    {
-      "asset": "atomic_router_provider_atomic_mail.wasm",
-      "author": "aimlapi",
-      "category": "email",
-      "contract": "0.4.0",
-      "dependencies": [],
-      "description": "Read and send email through the hosted Atomic Mail MCP server with an inbox API key.",
-      "homepage": "https://atomicmail.ai",
-      "id": "atomic_mail",
-      "min_router_version": "0.5.0",
-      "name": "Atomic Mail",
-      "sha256": "65e24123d13308b35aa59b6bddeff0cae933a5cffd10e492ec009db95ad49408",
-      "size_bytes": 438331,
-      "tags": [
-        "mail",
-        "email"
-      ],
-      "version": "v0.1.0"
-    },
     {
       "asset": "atomic_router_provider_atomic_mail_agentic.wasm",
       "author": "aimlapi",
@@ -32,16 +13,16 @@
       "description": "Read and send email through the hosted Atomic Mail MCP server with an Atomic Mail account OAuth sign-in.",
       "homepage": "https://atomicmail.ai",
       "id": "atomic_mail_agentic",
-      "min_router_version": "0.5.0",
+      "min_router_version": "0.6.0",
       "name": "Atomic Mail (OAuth)",
-      "sha256": "27fb980417d9b196c65e5b3ac8d6584c9c60ab81d88b46875385ff0b5fc3b1ff",
-      "size_bytes": 440166,
+      "sha256": "a7fb6581e516c1b96f8a3d458e55e1d72acd228ef2fbdfa52f18a1ee0d83e486",
+      "size_bytes": 440700,
       "tags": [
         "mail",
         "email",
         "oauth"
       ],
-      "version": "v0.1.0"
+      "version": "v0.2.0"
     },
     {
       "asset": "atomic_router_provider_fal.wasm",
@@ -52,16 +33,16 @@
       "description": "Image, video and audio generation endpoints on fal.ai with per-entry pricing estimates.",
       "homepage": "https://fal.ai",
       "id": "fal",
-      "min_router_version": "0.5.0",
+      "min_router_version": "0.6.0",
       "name": "fal",
-      "sha256": "e22866295853d82ecf11fce3f686897c796a8f4ea56d09ce1f04017c14ecc2df",
-      "size_bytes": 549226,
+      "sha256": "f3835c105275c5ca77a639f766b3efda106ae1e7380d64e1d1093398a4c22255",
+      "size_bytes": 549672,
       "tags": [
         "image",
         "video",
         "audio"
       ],
-      "version": "v0.1.0"
+      "version": "v0.2.0"
     },
     {
       "asset": "atomic_router_provider_hirebase.wasm",
@@ -72,15 +53,15 @@
       "description": "Live job-market data, resume embedding, salary benchmarks and hiring-contact tools.",
       "homepage": "https://hirebase.org",
       "id": "hirebase",
-      "min_router_version": "0.5.0",
+      "min_router_version": "0.6.0",
       "name": "Hirebase",
-      "sha256": "211b66b99c8fc294046ac92eaec49b66086f11093cb8c9a6f2ef65405ee8504b",
-      "size_bytes": 862388,
+      "sha256": "8f9e80679eed27c435f411d9b6d00808406fb0aa4fb1880850394910505b1ddb",
+      "size_bytes": 862997,
       "tags": [
         "jobs",
         "hiring"
       ],
-      "version": "v0.1.0"
+      "version": "v0.2.0"
     },
     {
       "asset": "atomic_router_provider_jev.wasm",
@@ -91,15 +72,15 @@
       "description": "TypeSafe Jev System One decision models (choice, noul, score, box).",
       "homepage": "https://typesafe.ai",
       "id": "jev",
-      "min_router_version": "0.5.0",
+      "min_router_version": "0.6.0",
       "name": "Jev",
-      "sha256": "573089236fd890e4ca8c457a4ea1cf497ad8e51dcef09195af6c828bbf8ef21a",
-      "size_bytes": 395087,
+      "sha256": "f0fbe7a99504cc886f14d13e7cb40b5627977fa5106ee86def29e278dab020ed",
+      "size_bytes": 395468,
       "tags": [
         "decision",
         "llm"
       ],
-      "version": "v0.1.0"
+      "version": "v0.2.0"
     },
     {
       "asset": "atomic_router_provider_jobs.wasm",
@@ -108,21 +89,21 @@
       "contract": "0.4.0",
       "dependencies": [
         "hirebase",
-        "atomic_mail",
+        "atomic_mail_agentic",
         "jev"
       ],
       "description": "Job-search workflow tools (interview → resume → match → cover → send).",
       "homepage": "https://github.com/aimlapi/atomic-router-plugins",
       "id": "jobs",
-      "min_router_version": "0.5.0",
+      "min_router_version": "0.6.0",
       "name": "Jobs",
-      "sha256": "fa112ace0a0f73b32212b561a35cedd9eae4a1c3fe7af0bf2eba1dbb1887d85a",
-      "size_bytes": 991690,
+      "sha256": "f94897ef25b3fb4fe4f5758e644bb0dfc74bcc9a37a79b889f9e22c2436aff34",
+      "size_bytes": 992279,
       "tags": [
         "jobs",
         "combo"
       ],
-      "version": "v0.1.0"
+      "version": "v0.2.0"
     },
     {
       "asset": "atomic_router_provider_monid.wasm",
@@ -133,15 +114,15 @@
       "description": "Discover, inspect and run Monid's pay-per-call agent tool endpoints.",
       "homepage": "https://monid.ai",
       "id": "monid",
-      "min_router_version": "0.5.0",
+      "min_router_version": "0.6.0",
       "name": "Monid",
-      "sha256": "2db8275b8cda124c630ae1a56396f6b1dc6d20b09717c736b0c72f5a1672081b",
-      "size_bytes": 504221,
+      "sha256": "15129c863028154c726919913c788bef22f6532ccb9d7459ed244324319261f4",
+      "size_bytes": 504785,
       "tags": [
         "tools",
         "agent"
       ],
-      "version": "v0.1.0"
+      "version": "v0.2.0"
     },
     {
       "asset": "atomic_router_provider_openrouter.wasm",
@@ -152,15 +133,15 @@
       "description": "Chat and embedding models via OpenRouter with live pricing.",
       "homepage": "https://openrouter.ai",
       "id": "openrouter",
-      "min_router_version": "0.5.0",
+      "min_router_version": "0.6.0",
       "name": "OpenRouter",
-      "sha256": "a61966ae1a5c3b6fd22482d714b5284090dacce4094c7ecd66012fc3c2051d25",
-      "size_bytes": 503312,
+      "sha256": "b6d91325236c6a4a3c4edff01e90c07dd79b5c0d6b8d120ad0bdae2d5a9b3485",
+      "size_bytes": 503891,
       "tags": [
         "chat",
         "embedding"
       ],
-      "version": "v0.1.0"
+      "version": "v0.2.0"
     }
   ],
   "schema": 1
