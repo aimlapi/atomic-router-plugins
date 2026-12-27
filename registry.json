@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-26T22:23:47Z",
+  "generated_at": "2026-12-27T02:47:35Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -15,8 +15,8 @@
       "id": "atomic_mail",
       "min_router_version": "0.5.0",
       "name": "Atomic Mail",
-      "sha256": "d85be6d2288ba7d3f4e48588097c6f2f57a3b6030fc86af9a8c60b53519c28ab",
-      "size_bytes": 438835,
+      "sha256": "65e24123d13308b35aa59b6bddeff0cae933a5cffd10e492ec009db95ad49408",
+      "size_bytes": 438331,
       "tags": [
         "mail",
         "email"
@@ -34,8 +34,8 @@
       "id": "atomic_mail_agentic",
       "min_router_version": "0.5.0",
       "name": "Atomic Mail (OAuth)",
-      "sha256": "2d880d98dec4fa7307874982d415f9882fa6d5b14dc79b7a7a6f185c7b806414",
-      "size_bytes": 440687,
+      "sha256": "27fb980417d9b196c65e5b3ac8d6584c9c60ab81d88b46875385ff0b5fc3b1ff",
+      "size_bytes": 440166,
       "tags": [
         "mail",
         "email",
@@ -54,8 +54,8 @@
       "id": "fal",
       "min_router_version": "0.5.0",
       "name": "fal",
-      "sha256": "1fe218d75859de90f9b7fa80a8f854db4781fa7090c77fe0c0bf09a69d367a58",
-      "size_bytes": 549681,
+      "sha256": "e22866295853d82ecf11fce3f686897c796a8f4ea56d09ce1f04017c14ecc2df",
+      "size_bytes": 549226,
       "tags": [
         "image",
         "video",
@@ -74,8 +74,8 @@
       "id": "hirebase",
       "min_router_version": "0.5.0",
       "name": "Hirebase",
-      "sha256": "b44407c26311032feb3a56f85130ed067a4913ff9b3ed671c12d04c876ed0eed",
-      "size_bytes": 863002,
+      "sha256": "211b66b99c8fc294046ac92eaec49b66086f11093cb8c9a6f2ef65405ee8504b",
+      "size_bytes": 862388,
       "tags": [
         "jobs",
         "hiring"
@@ -93,8 +93,8 @@
       "id": "jev",
       "min_router_version": "0.5.0",
       "name": "Jev",
-      "sha256": "602c28fbec7129977fa6d1ac75e6a529affcfc0d940621cb39445f4a9dc8c6fb",
-      "size_bytes": 395471,
+      "sha256": "573089236fd890e4ca8c457a4ea1cf497ad8e51dcef09195af6c828bbf8ef21a",
+      "size_bytes": 395087,
       "tags": [
         "decision",
         "llm"
@@ -116,8 +116,8 @@
       "id": "jobs",
       "min_router_version": "0.5.0",
       "name": "Jobs",
-      "sha256": "09042fd9d49943fb9c0506dface7d157e68b4da14a341d44dbf287964a5d2f62",
-      "size_bytes": 992262,
+      "sha256": "fa112ace0a0f73b32212b561a35cedd9eae4a1c3fe7af0bf2eba1dbb1887d85a",
+      "size_bytes": 991690,
       "tags": [
         "jobs",
         "combo"
@@ -135,8 +135,8 @@
       "id": "monid",
       "min_router_version": "0.5.0",
       "name": "Monid",
-      "sha256": "3d478306012bbe8d67c4a1ebb7a84f570b29c34e8ba1ecf1b3ba12086cb23564",
-      "size_bytes": 504778,
+      "sha256": "2db8275b8cda124c630ae1a56396f6b1dc6d20b09717c736b0c72f5a1672081b",
+      "size_bytes": 504221,
       "tags": [
         "tools",
         "agent"
@@ -154,8 +154,8 @@
       "id": "openrouter",
       "min_router_version": "0.5.0",
       "name": "OpenRouter",
-      "sha256": "279ee44a580a8bf60d2b8c48c8c2be395abf91a7353d746e054cda5551e8900c",
-      "size_bytes": 503891,
+      "sha256": "a61966ae1a5c3b6fd22482d714b5284090dacce4094c7ecd66012fc3c2051d25",
+      "size_bytes": 503312,
       "tags": [
         "chat",
         "embedding"
