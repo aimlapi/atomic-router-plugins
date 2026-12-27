@@ -22,7 +22,7 @@ env:
   # Stays v0.5.0 for the plugins v0.2.0 release (contract 0.4.0 is unchanged, D302); bump
   # to v0.6.0 once the atomic-router v0.6.0 tag is published so drift/conformance run
   # against it. Both jobs skip with a notice while the pinned tag is unpublished.
-  ROUTER_PINNED_TAG: v0.5.0
+  ROUTER_PINNED_TAG: v0.6.0
   WASM_PACKAGES: >-
     atomic-router-provider-openrouter
     atomic-router-provider-fal
