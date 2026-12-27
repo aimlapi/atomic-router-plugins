@@ -116,7 +116,9 @@ name = "atomic-router-provider-openrouter"
 version = "0.2.0"
 dependencies = [
  "atomic-router-provider-sdk",
+ "base64",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]
