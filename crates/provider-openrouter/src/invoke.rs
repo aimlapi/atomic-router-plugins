@@ -434,8 +434,8 @@ fn tts_response(
     let mut audio_base64 = String::new();
     let mut mime: String;
     let mut seconds: Option<f64> = None;
-    let mut usd: Option<f64> = None;
     let mut input_characters = input_chars as u64;
+    let mut upstream_usage = Value::Null;
     if content_type.starts_with("application/json") || content_type.starts_with("text/") {
         let value = parse_json_body(&response.body)?;
         if let Some(error) = json_error(&value) {
@@ -463,7 +463,7 @@ fn tts_response(
             audio_base64 = BASE64.encode(&fetched.body);
         }
         if let Some(usage) = value.get("usage") {
-            usd = usage.get("cost").and_then(Value::as_f64);
+            upstream_usage = usage.clone();
             if let Some(chars) = usage.get("input_characters").and_then(Value::as_u64) {
                 input_characters = chars;
             }
@@ -491,22 +491,19 @@ fn tts_response(
         ));
     }
     let seconds = seconds.unwrap_or_else(|| input_chars as f64 / 15.0);
-    let mut measures = Map::new();
-    measures.insert("seconds".to_string(), json!(seconds));
-    measures.insert("input_characters".to_string(), json!(input_characters));
-    if let Some(usd) = usd.filter(|usd| usd.is_finite() && *usd >= 0.0) {
-        measures.insert("usd".to_string(), json!(usd));
+    // Carry upstream token usage (`prompt_tokens`/`input_tokens`, `completion_tokens`/
+    // `output_tokens`) and `usage.cost` (as `measures.usd`) through `normalize_usage`, so
+    // token-priced TTS models bill actual tokens or the authoritative upstream cost.
+    let mut usage = normalize_usage(&upstream_usage);
+    if let Some(measures) = usage.get_mut("measures").and_then(Value::as_object_mut) {
+        measures.insert("seconds".to_string(), json!(seconds));
+        measures.insert("input_characters".to_string(), json!(input_characters));
     }
     let out = json!({
         "schema": TTS_RESPONSE_SCHEMA,
         "audio_base64": audio_base64,
         "mime": mime,
-        "usage": {
-            "input_tokens": 0,
-            "output_tokens": 0,
-            "cached_input_tokens": 0,
-            "measures": Value::Object(measures),
-        }
+        "usage": usage,
     });
     json_bytes(&out)
 }
@@ -1405,6 +1402,51 @@ mod tests {
         assert_eq!(out["audio_base64"], "QUJD");
         assert_eq!(out["mime"], "audio/mpeg");
         assert!((out["usage"]["measures"]["usd"].as_f64().unwrap() - 0.0001).abs() < 1e-12);
+        assert_eq!(out["usage"]["input_tokens"], 0);
+        assert_eq!(out["usage"]["output_tokens"], 0);
+
+        // Token-priced TTS rows: upstream token usage (and cost) land on the response.
+        let token_response = host_api::HttpResponse {
+            status: 200,
+            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            body: serde_json::to_vec(&json!({
+                "audio": "QUJD",
+                "media_type": "audio/mpeg",
+                "usage": {
+                    "prompt_tokens": 120,
+                    "completion_tokens": 300,
+                    "cost": 0.00042,
+                    "seconds": 2.0
+                }
+            }))
+            .expect("json"),
+        };
+        let out: Value = serde_json::from_slice(
+            &tts_response(&token_response, "qwen/qwen-audio-3.1-tts-flash", 11).expect("tts"),
+        )
+        .expect("json");
+        assert_eq!(out["usage"]["input_tokens"], 120);
+        assert_eq!(out["usage"]["output_tokens"], 300);
+        assert_eq!(out["usage"]["measures"]["seconds"], 2.0);
+        assert!((out["usage"]["measures"]["usd"].as_f64().unwrap() - 0.00042).abs() < 1e-12);
+
+        // Token usage without upstream cost still bills the token rules.
+        let token_only = host_api::HttpResponse {
+            status: 200,
+            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            body: serde_json::to_vec(&json!({
+                "audio": "QUJD",
+                "media_type": "audio/mpeg",
+                "usage": {"input_tokens": 40, "output_tokens": 90}
+            }))
+            .expect("json"),
+        };
+        let out: Value =
+            serde_json::from_slice(&tts_response(&token_only, "acme/tts", 11).expect("tts"))
+                .expect("json");
+        assert_eq!(out["usage"]["input_tokens"], 40);
+        assert_eq!(out["usage"]["output_tokens"], 90);
+        assert!(out["usage"]["measures"].get("usd").is_none());
     }
 
     #[test]

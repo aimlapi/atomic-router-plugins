@@ -3318,7 +3318,7 @@ mod tests {
         let outcome = salary_poll_error_outcome(
             &json!({"id": "t1", "type": "salary_benchmark", "state": "queued"}),
             Some("t1"),
-            provider_error(504, "timeout", "poll timed out"),
+            provider_error(504, "upstream_timeout", "poll timed out"),
         );
         assert!(outcome.is_error);
         assert_eq!(outcome.usd, 0.25);
@@ -3326,7 +3326,7 @@ mod tests {
             serde_json::from_str(outcome.content[0]["text"].as_str().expect("text")).expect("json");
         assert_eq!(payload["task_id"], "t1");
         assert_eq!(payload["task"]["state"], "queued");
-        assert_eq!(payload["error"]["code"], "timeout");
+        assert_eq!(payload["error"]["code"], "upstream_timeout");
         assert_eq!(payload["error"]["status"], 504);
     }
 

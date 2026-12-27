@@ -372,7 +372,7 @@ fn timeout_error(
 ) -> ProviderError {
     provider_error(
         504,
-        "timeout",
+        "upstream_timeout",
         format!(
             "fal request `{request_id}` did not finish within {budget_ms} ms; request_id {request_id}; status_url {status_url}; response_url {response_url}; call fal_request_get with endpoint_id and request_id to resume"
         ),
@@ -1059,7 +1059,7 @@ mod tests {
             150_000,
         );
         assert_eq!(error.status, 504);
-        assert_eq!(error.code, "timeout");
+        assert_eq!(error.code, "upstream_timeout");
         assert!(error.message.contains("req-1"));
         assert!(error.message.contains("150000"));
         assert!(error.message.contains("requests/req-1/status"));

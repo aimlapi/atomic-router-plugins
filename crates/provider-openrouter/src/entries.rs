@@ -195,7 +195,8 @@ impl NameRegistry {
                 let suffix = &digest;
                 let keep = MAX_NAME_CHARS.saturating_sub(1 + suffix.len());
                 let candidate = format!("{}_{suffix}", &base[..base.len().min(keep)]);
-                self.local.insert(key);
+                self.local
+                    .insert((kind_token.to_string(), candidate.clone()));
                 self.mcp.insert(registered_mcp_name(&candidate));
                 self.normalized.insert(normalize_chars(&candidate));
                 return candidate;
@@ -1668,6 +1669,47 @@ mod tests {
         // Same upstream id on a different kind is not a collision.
         let tool = registry.reserve(EntryKind::Tool, "or_rerank_", "acme/image");
         assert_eq!(tool, "or_rerank_acme_image");
+    }
+
+    #[test]
+    fn fallback_reservation_registers_the_returned_full_digest_name() {
+        let mut registry = NameRegistry::default();
+        let prefix = "or_image_";
+        let upstream = "acme/image";
+        let base = format!(
+            "{prefix}{}",
+            bounded_slug(upstream, MAX_NAME_CHARS - prefix.chars().count())
+        );
+        let digest = sha256_hex(format!("media|{upstream}").as_bytes());
+        // Occupy every suffix attempt 0..=8 so reserve takes the full-digest fallback.
+        for attempt in 0..=8 {
+            let candidate = if attempt == 0 {
+                base.clone()
+            } else {
+                let hex_len = (8 * attempt).min(64);
+                let suffix = &digest[..hex_len];
+                let keep = MAX_NAME_CHARS.saturating_sub(1 + suffix.len());
+                format!("{}_{suffix}", &base[..base.len().min(keep)])
+            };
+            registry
+                .local
+                .insert(("media".to_string(), candidate.clone()));
+            registry.mcp.insert(registered_mcp_name(&candidate));
+            registry.normalized.insert(normalize_chars(&candidate));
+        }
+        let fallback = registry.reserve(EntryKind::Media, prefix, upstream);
+        let keep = MAX_NAME_CHARS.saturating_sub(1 + digest.len());
+        assert_eq!(
+            fallback,
+            format!("{}_{digest}", &base[..base.len().min(keep)])
+        );
+        assert!(
+            registry
+                .local
+                .contains(&("media".to_string(), fallback.clone()))
+        );
+        assert!(registry.mcp.contains(&registered_mcp_name(&fallback)));
+        assert!(registry.normalized.contains(&normalize_chars(&fallback)));
     }
 
     #[test]

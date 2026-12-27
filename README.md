@@ -17,8 +17,8 @@ v0.2.0 ships seven plugins (all contract `0.4.0`, router >= `0.6.0`):
 | id | Crate | Surfaces / catalog | Auth |
 | --- | --- | --- | --- |
 | `openrouter` | `crates/provider-openrouter` | 625 models across six surfaces (chat 402, embedding 42, decision 56, realtime 28, TTS 56, STT 41) with live pricing; 133 entries (70 image, 37 video, 1 3D, 13 rerank, 11 server tools, `or_video_get`); chat, embedding, decision, realtime, TTS/STT and media/tool invoke | `api_key` |
-| `fal` | `crates/provider-fal` | 1,497 endpoint entries (1,435 media, 62 tool) each with its own input schema and unit price, plus `fal_schema` and `fal_request_get` (1,499 entries total); queue flows with per-entry timeouts | `api_key` |
-| `monid` | `crates/provider-monid` | 5,300 tool entries (5,292 pinned from the public catalog with per-endpoint inspect schemas and listed USD prices + 8 static) and 9 embedding models; `monid` skill | `api_key` |
+| `fal` | `crates/provider-fal` | 1,497 endpoint entries (0 model rows; 1,435 media, 62 tool): 1,465 with their own input schema (32 generic + `schema_unavailable`), 1,447 unit-priced (50 unpriced); plus `fal_schema` and `fal_request_get` (1,499 entries total); queue flows with per-entry timeouts | `api_key` |
+| `monid` | `crates/provider-monid` | 5,300 tool entries (5,292 pinned from the public catalog: 5,285 own inspect schemas, 7 generic + `schema_unavailable`; all priced, 445 zero/free; + 8 static) and 9 embedding models; `monid` skill | `api_key` |
 | `hirebase` | `crates/provider-hirebase` | 16 job-market tools + `hirebase` skill | `api_key` |
 | `atomic_mail_agentic` | `crates/provider-atomic-mail-agentic` | 14 hosted Atomic Mail MCP `mail_*` tools + `atomic-mail` skill | OAuth (`oauth` setting, RFC 9728/8414 discovery, DCR, PKCE S256) |
 | `jev` | `crates/provider-jev` | decision surface (`choice`, `noul`, `score`, `box`); live models | `api_key` |

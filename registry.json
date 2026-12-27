@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-27T17:03:28Z",
+  "generated_at": "2026-12-27T18:28:03Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -15,8 +15,8 @@
       "id": "atomic_mail_agentic",
       "min_router_version": "0.6.0",
       "name": "Atomic Mail (OAuth)",
-      "sha256": "f3a855ef31150e40ae9899ea0e88c57b6fcebeccec8b3b671de679a742a1d7c2",
-      "size_bytes": 440700,
+      "sha256": "6a2183884702e5d96b6fa6203d749999659d8e2f22ae4294f372c78765b10a73",
+      "size_bytes": 440764,
       "tags": [
         "mail",
         "email",
@@ -35,7 +35,7 @@
       "id": "fal",
       "min_router_version": "0.6.0",
       "name": "fal",
-      "sha256": "67ff5163f3c3b5058e3da45eb1ab64d8fa712372ebc66190f3cc8a88e338e727",
+      "sha256": "c871d2fe313d01391d48750f38ff59435d47261e784f324e3381c19ce19791e6",
       "size_bytes": 602568,
       "tags": [
         "image",
@@ -55,7 +55,7 @@
       "id": "hirebase",
       "min_router_version": "0.6.0",
       "name": "Hirebase",
-      "sha256": "8f9e80679eed27c435f411d9b6d00808406fb0aa4fb1880850394910505b1ddb",
+      "sha256": "37d17a8ca4dd0ea426c4787b38f5660c22ee4a5b9787a1181b4e1fdd2fab4e7f",
       "size_bytes": 862997,
       "tags": [
         "jobs",
@@ -135,8 +135,8 @@
       "id": "openrouter",
       "min_router_version": "0.6.0",
       "name": "OpenRouter",
-      "sha256": "b5e0993a646f52cb3a2083ec4ddfc03b57086aec95cd06cce7b35e57f42b2faa",
-      "size_bytes": 1171126,
+      "sha256": "5380c41fea312764e8d7e9bca6cecf92de59ec211e57ab7f9b349642b983369a",
+      "size_bytes": 1170856,
       "tags": [
         "chat",
         "embedding",

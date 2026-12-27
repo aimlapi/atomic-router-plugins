@@ -68,11 +68,11 @@ impl Transport for HostTransport {
 fn transport_error(message: String) -> ProviderError {
     let lower = message.to_ascii_lowercase();
     let code = if lower.contains("timeout") || lower.contains("timed out") {
-        "timeout"
+        "upstream_timeout"
     } else {
         "upstream_error"
     };
-    let status = if code == "timeout" { 504 } else { 502 };
+    let status = if code == "upstream_timeout" { 504 } else { 502 };
     provider_error(status, code, truncate(&message, MAX_ERROR_CHARS))
 }
 
@@ -405,7 +405,7 @@ fn default_error_code(status: u16) -> &'static str {
         402 => "payment_required",
         403 => "forbidden",
         404 => "not_found",
-        408 => "timeout",
+        408 => "upstream_timeout",
         422 => "validation_error",
         429 => "rate_limited",
         _ => "upstream_error",
@@ -550,6 +550,23 @@ mod tests {
                 "serverInfo": {"name": "atomic-mail-mcp", "version": "0.1.0"}
             }
         }))
+    }
+
+    #[test]
+    fn timeouts_use_the_upstream_timeout_code() {
+        let timeout = transport_error("request timed out".to_string());
+        assert_eq!(
+            (timeout.status, timeout.code.as_str()),
+            (504, "upstream_timeout")
+        );
+        let timed_out = transport_error("fetch timeout after 30s".to_string());
+        assert_eq!(
+            (timed_out.status, timed_out.code.as_str()),
+            (504, "upstream_timeout")
+        );
+        let other = transport_error("connection reset".to_string());
+        assert_eq!((other.status, other.code.as_str()), (502, "upstream_error"));
+        assert_eq!(default_error_code(408), "upstream_timeout");
     }
 
     #[test]

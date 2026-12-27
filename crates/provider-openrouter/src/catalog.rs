@@ -199,8 +199,9 @@ pub(crate) fn stt_price(item: &Value) -> Price {
 }
 
 /// TTS: per-character `prompt` → `input_characters`/1 (44 rows incl. 3 free), per-second
-/// `completion` → `seconds`/1 (2 rows), token prompt+completion → tokens/1M (7 rows),
-/// free char-priced rows keep a zero `input_characters` rule.
+/// `completion` → `seconds`/1 (2 rows), token prompt+completion → tokens/1M plus `usd`/1
+/// (7 rows; upstream `usage.cost` is authoritative when present, tokens otherwise), free
+/// char-priced rows keep a zero `input_characters` rule.
 pub(crate) fn tts_price(item: &Value) -> Price {
     let prompt = price_field(item, "prompt");
     let completion = price_field(item, "completion");
@@ -209,6 +210,7 @@ pub(crate) fn tts_price(item: &Value) -> Price {
         (p, c) if p > 0.0 && c > 0.0 => {
             push_million(&mut rules, "input_tokens", per_million(item, "prompt"));
             push_million(&mut rules, "output_tokens", per_million(item, "completion"));
+            push_unit(&mut rules, "usd", Some(1.0));
         }
         (0.0, c) if c > 0.0 => push_unit(&mut rules, "seconds", Some(c)),
         (p, _) => push_unit(&mut rules, "input_characters", Some(p)),
@@ -273,7 +275,7 @@ pub(crate) fn realtime_price(detail: &Value) -> Price {
     let raw_prompt = detail.pointer("/pricing/prompt");
     let raw_completion = detail.pointer("/pricing/completion");
     let negative = |value: Option<&Value>| value.and_then(Value::as_str) == Some("-1");
-    if negative(raw_prompt) && negative(raw_completion) {
+    if negative(raw_prompt) || negative(raw_completion) {
         return Price {
             currency: "USD".to_string(),
             rules: Vec::new(),
@@ -1247,6 +1249,8 @@ mod tests {
         let price = tts_price(&tts_token);
         assert_eq!(rule(&price, "input_tokens"), Some((0.23, 1_000_000.0)));
         assert_eq!(rule(&price, "output_tokens"), Some((1.87, 1_000_000.0)));
+        assert_eq!(rule(&price, "usd"), Some((1.0, 1.0)));
+        assert_eq!(rule(&price, "input_characters"), None);
         let free = json!({"pricing": {"prompt": "0", "completion": "0"}});
         assert_eq!(
             rule(&tts_price(&free), "input_characters"),
@@ -1275,6 +1279,10 @@ mod tests {
         assert!((rule(&price, "seconds").unwrap().0 - 0.000015 * 15.0).abs() < 1e-12);
         let unknown = json!({"architecture": {"modality": "text->text"}, "pricing": {"prompt": "-1", "completion": "-1"}});
         assert!(realtime_price(&unknown).rules.is_empty());
+        let partial_prompt = json!({"architecture": {"modality": "text+audio->text+audio"}, "pricing": {"prompt": "-1", "completion": "0.000024"}});
+        assert!(realtime_price(&partial_prompt).rules.is_empty());
+        let partial_completion = json!({"architecture": {"modality": "text->audio"}, "pricing": {"prompt": "0.000015", "completion": "-1"}});
+        assert!(realtime_price(&partial_completion).rules.is_empty());
     }
 
     #[test]
