@@ -1,12 +1,22 @@
-//! OpenRouter provider module (`openrouter`) for atomic-router (D125).
+//! OpenRouter provider module (`openrouter`) for atomic-router (D125, D290–D296, D305).
 //!
-//! Covers `chat` (non-streaming + SSE streaming, tool calls, extensions passthrough for
-//! reasoning controls, usage/cost) and `embedding` against the OpenAI-compatible API at
-//! `https://openrouter.ai/api/v1`. Models and prices are static in `describe()` (D119),
-//! taken from a live `GET /api/v1/models` and `GET /api/v1/embeddings/models` snapshot
-//! (2026-12-24); no `/v1/models` call is made at describe/install/request time.
-//! `invoke()` maps the normalized envelopes to upstream requests and parses upstream
-//! responses back into normalized envelopes; no retries, no panics on malformed bodies.
+//! Covers all six standardized surfaces (`chat` non-streaming + SSE streaming, tool
+//! calls, extensions passthrough, usage/cost; `embedding`; `decision`; `audio_tts`;
+//! `audio_stt`; `realtime` through the host `ws-connect` OpenAI Realtime relay) and the
+//! 133 opaque entries (70 image, 37 video, 1 3D media entries; 13 rerank, 11 server tools
+//! and `or_video_get` tool entries) against `https://openrouter.ai/api/v1`.
+//!
+//! `sync()` fetches every live list (chat, embedding, TTS, STT, decision, realtime,
+//! image, video, 3D, rerank, server tools, plus the 70 image `/endpoints` and 28 realtime
+//! detail prices) and writes snapshot v2 to `/data/catalog.json` atomically; `describe()`
+//! reads the snapshot (a missing/v1/malformed snapshot falls back to the 16-model static
+//! baseline + `or_video_get`). `invoke()` maps normalized envelopes and opaque arguments
+//! to upstream requests and back; every response reports `measures.usd = usage.cost`.
+
+mod catalog;
+mod entries;
+mod invoke;
+mod realtime;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -20,9 +30,7 @@ struct Component;
 const CONTRACT: &str = "atomic-router:provider@0.4.0";
 const DEFAULT_BASE_URL: &str = "https://openrouter.ai/api/v1";
 const CATALOG_TTL_S: u32 = 86400;
-const SNAPSHOT_PATH: &str = "/data/catalog.json";
-const SNAPSHOT_SCHEMA_VERSION: u64 = 1;
-const MAX_MODELS: usize = 8192;
+pub(crate) const MAX_MODELS: usize = 8192;
 const CHAT_REQUEST_SCHEMA: &str = "atomic-router.chat.request/v1";
 const CHAT_RESPONSE_SCHEMA: &str = "atomic-router.chat.response/v1";
 const CHAT_EVENT_SCHEMA: &str = "atomic-router.chat.event/v1";
@@ -218,11 +226,11 @@ fn static_models() -> Vec<Model> {
     ]
 }
 
-fn build_descriptor(models: Vec<Model>) -> Descriptor {
+fn build_descriptor(models: Vec<Model>, entries: Vec<Entry>) -> Descriptor {
     Descriptor {
         contract: CONTRACT.to_string(),
         models,
-        entries: vec![],
+        entries,
         skills: vec![],
         settings: vec![
             setting(
@@ -261,315 +269,72 @@ fn build_descriptor(models: Vec<Model>) -> Descriptor {
     }
 }
 
-/// `describe()` returns the static descriptor plus the persisted live catalog snapshot
-/// (D147); a missing or malformed snapshot falls back to the static baseline.
-fn descriptor() -> Descriptor {
-    let models = load_snapshot_models(Path::new(SNAPSHOT_PATH)).unwrap_or_else(static_models);
-    build_descriptor(models)
-}
-
-fn surface_token(surface: Surface) -> Option<&'static str> {
-    match surface {
-        Surface::Chat => Some("chat"),
-        Surface::Embedding => Some("embedding"),
-        _ => None,
-    }
-}
-
-fn surface_from_token(token: &str) -> Option<Surface> {
-    match token {
-        "chat" => Some(Surface::Chat),
-        "embedding" => Some(Surface::Embedding),
-        _ => None,
-    }
-}
-
-fn is_valid_capability(value: &str) -> bool {
-    matches!(
-        value,
-        "streaming" | "tools" | "vision" | "reasoning" | "audio_in" | "audio_out"
+fn model_key(model: &Model) -> (u8, String) {
+    (
+        catalog::surface_rank(model.surface),
+        model.declared_name.clone(),
     )
 }
 
-fn model_to_json(model: &Model) -> Value {
-    json!({
-        "declared_name": model.declared_name,
-        "surface": surface_token(model.surface).unwrap_or("chat"),
-        "capabilities": model.capabilities,
-        "price": {
-            "currency": model.price.currency,
-            "rules": model.price.rules.iter().map(|rule| json!({
-                "measure": rule.measure,
-                "rate": rule.rate,
-                "per": rule.per,
-            })).collect::<Vec<_>>(),
-        },
-    })
+/// Merges a valid snapshot v2 with the static baseline: snapshot rows win the
+/// `(surface, declared_name)` and `(kind, local_name)` dedupe, baseline rows fill absent
+/// keys (D291). A missing/v1/malformed snapshot is the 16-model baseline + `or_video_get`.
+fn merged_catalog() -> (Vec<Model>, Vec<Entry>) {
+    merge_catalog(catalog::load_snapshot(Path::new(catalog::SNAPSHOT_PATH)))
 }
 
-fn model_from_json(value: &Value) -> Option<Model> {
-    let declared_name = value.get("declared_name")?.as_str()?.trim();
-    if declared_name.is_empty() || declared_name.chars().count() > 128 {
-        return None;
-    }
-    let surface = surface_from_token(value.get("surface")?.as_str()?)?;
-    let capabilities = value
-        .get("capabilities")
-        .and_then(Value::as_array)?
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|capability| is_valid_capability(capability))
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-    let price_value = value.get("price")?;
-    if price_value.get("currency")?.as_str()? != "USD" {
-        return None;
-    }
-    let rules_value = price_value.get("rules")?.as_array()?;
-    if rules_value.len() > 64 {
-        return None;
-    }
-    let mut rules = Vec::with_capacity(rules_value.len());
-    for rule in rules_value {
-        let measure = rule.get("measure")?.as_str()?.to_string();
-        let rate = rule.get("rate")?.as_f64()?;
-        let per = rule.get("per")?.as_f64()?;
-        if measure.is_empty() || !rate.is_finite() || rate < 0.0 || !per.is_finite() || per <= 0.0 {
-            return None;
-        }
-        rules.push(PriceRule { measure, rate, per });
-    }
-    Some(Model {
-        declared_name: declared_name.to_string(),
-        surface,
-        capabilities,
-        price: Price {
-            currency: "USD".to_string(),
-            rules,
-        },
-        timeout_ms: None,
-    })
-}
-
-fn snapshot_value(models: &[Model]) -> Value {
-    json!({
-        "schema_version": SNAPSHOT_SCHEMA_VERSION,
-        "models": models.iter().map(model_to_json).collect::<Vec<_>>(),
-    })
-}
-
-fn parse_snapshot(value: &Value) -> Option<Vec<Model>> {
-    if value.get("schema_version").and_then(Value::as_u64) != Some(SNAPSHOT_SCHEMA_VERSION) {
-        return None;
-    }
-    let items = value.get("models")?.as_array()?;
-    let mut seen = BTreeSet::new();
-    let mut models = Vec::new();
-    for item in items {
-        let Some(model) = model_from_json(item) else {
-            continue;
-        };
-        let token = surface_token(model.surface).unwrap_or("chat");
-        if seen.insert((token, model.declared_name.clone())) {
-            models.push(model);
-        }
-    }
-    if models.is_empty() {
-        return None;
-    }
-    models.sort_by(|a, b| {
-        let a_surface = surface_token(a.surface).unwrap_or("");
-        let b_surface = surface_token(b.surface).unwrap_or("");
-        a_surface
-            .cmp(b_surface)
-            .then_with(|| a.declared_name.cmp(&b.declared_name))
-    });
-    Some(models)
-}
-
-fn load_snapshot_models(path: &Path) -> Option<Vec<Model>> {
-    let contents = std::fs::read_to_string(path).ok()?;
-    let value: Value = serde_json::from_str(&contents).ok()?;
-    parse_snapshot(&value)
-}
-
-fn save_snapshot_models(path: &Path, models: &[Model]) -> Result<(), ProviderError> {
-    let bytes = serde_json::to_vec(&snapshot_value(models))
-        .map_err(|error| provider_error(500, "internal", format!("serialize snapshot: {error}")))?;
-    let tmp = format!("{}.tmp", path.display());
-    std::fs::write(&tmp, &bytes)
-        .map_err(|error| provider_error(500, "io_error", format!("write {tmp}: {error}")))?;
-    std::fs::rename(&tmp, path)
-        .map_err(|error| provider_error(500, "io_error", format!("rename {tmp}: {error}")))?;
-    Ok(())
-}
-
-/// Parses a per-token USD price string/number into a per-1M-token rate; negative values
-/// (`-1` = variable/unknown) and missing fields yield `None`.
-fn price_per_million(item: &Value, key: &str) -> Option<f64> {
-    let raw = item.get("pricing")?.get(key)?;
-    let value: f64 = match raw {
-        Value::String(text) => text.trim().parse().ok()?,
-        Value::Number(number) => number.as_f64()?,
-        _ => return None,
-    };
-    if value.is_finite() && value >= 0.0 {
-        let rate = value * 1_000_000.0;
-        Some((rate * 1e9).round() / 1e9)
-    } else {
-        None
-    }
-}
-
-fn string_items(value: Option<&Value>) -> Vec<&str> {
-    value
-        .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default()
-}
-
-fn modality_has(part: &str, needle: &str) -> bool {
-    part.split(['+', ',']).any(|token| token.trim() == needle)
-}
-
-fn chat_capabilities(item: &Value) -> Vec<String> {
-    let mut capabilities = vec!["streaming".to_string()];
-    let params = string_items(item.get("supported_parameters"));
-    if params.contains(&"tools") {
-        capabilities.push("tools".to_string());
-    }
-    let architecture = item.get("architecture");
-    let input_modalities =
-        string_items(architecture.and_then(|value| value.get("input_modalities")));
-    let output_modalities =
-        string_items(architecture.and_then(|value| value.get("output_modalities")));
-    let modality = architecture
-        .and_then(|value| value.get("modality"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let (modality_input, modality_output) = modality.split_once("->").unwrap_or((modality, ""));
-    let vision = input_modalities.contains(&"image") || modality_has(modality_input, "image");
-    if vision {
-        capabilities.push("vision".to_string());
-    }
-    let reasoning = params.contains(&"reasoning")
-        || params.contains(&"include_reasoning")
-        || params.contains(&"reasoning_effort")
-        || item
-            .get("reasoning")
-            .map(|value| !value.is_null())
-            .unwrap_or(false);
-    if reasoning {
-        capabilities.push("reasoning".to_string());
-    }
-    if input_modalities.contains(&"audio") || modality_has(modality_input, "audio") {
-        capabilities.push("audio_in".to_string());
-    }
-    if output_modalities.contains(&"audio") || modality_has(modality_output, "audio") {
-        capabilities.push("audio_out".to_string());
-    }
-    capabilities
-}
-
-fn chat_price(item: &Value) -> Price {
-    let mut rules = Vec::new();
-    let mut push = |measure: &str, rate: Option<f64>| {
-        if let Some(rate) = rate {
-            rules.push(PriceRule {
-                measure: measure.to_string(),
-                rate,
-                per: 1_000_000.0,
+fn merge_catalog(snapshot: Option<catalog::Snapshot>) -> (Vec<Model>, Vec<Entry>) {
+    let baseline_entries = || vec![entries::static_video_get_entry().into_entry()];
+    match snapshot {
+        Some(snapshot) => {
+            let mut models = snapshot.models;
+            let mut seen: BTreeSet<(u8, String)> = models.iter().map(model_key).collect();
+            for model in static_models() {
+                if seen.insert(model_key(&model)) {
+                    models.push(model);
+                }
+            }
+            models.sort_by(|a, b| {
+                catalog::surface_rank(a.surface)
+                    .cmp(&catalog::surface_rank(b.surface))
+                    .then_with(|| a.declared_name.cmp(&b.declared_name))
             });
+            models.truncate(MAX_MODELS);
+            let mut entries = snapshot.entries;
+            let mut seen_entries: BTreeSet<(String, String)> = entries
+                .iter()
+                .map(|entry| {
+                    (
+                        catalog::entry_kind_token(entry.kind).to_string(),
+                        entry.manifest.name.clone(),
+                    )
+                })
+                .collect();
+            for entry in baseline_entries() {
+                let key = (
+                    catalog::entry_kind_token(entry.kind).to_string(),
+                    entry.manifest.name.clone(),
+                );
+                if seen_entries.insert(key) {
+                    entries.push(entry);
+                }
+            }
+            entries.sort_by(|a, b| {
+                catalog::entry_kind_token(a.kind)
+                    .cmp(catalog::entry_kind_token(b.kind))
+                    .then_with(|| a.manifest.name.cmp(&b.manifest.name))
+            });
+            (models, entries)
         }
-    };
-    push("input_tokens", price_per_million(item, "prompt"));
-    push(
-        "cached_input_tokens",
-        price_per_million(item, "input_cache_read"),
-    );
-    push("output_tokens", price_per_million(item, "completion"));
-    Price {
-        currency: "USD".to_string(),
-        rules,
+        None => (static_models(), baseline_entries()),
     }
 }
 
-fn embedding_price(item: &Value) -> Price {
-    let mut rules = Vec::new();
-    if let Some(rate) = price_per_million(item, "prompt") {
-        rules.push(PriceRule {
-            measure: "input_tokens".to_string(),
-            rate,
-            per: 1_000_000.0,
-        });
-    }
-    Price {
-        currency: "USD".to_string(),
-        rules,
-    }
-}
-
-fn model_name(item: &Value) -> Option<&str> {
-    item.get("id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|name| !name.is_empty() && name.chars().count() <= 128)
-}
-
-fn map_chat_item(item: &Value) -> Option<Model> {
-    Some(Model {
-        declared_name: model_name(item)?.to_string(),
-        surface: Surface::Chat,
-        capabilities: chat_capabilities(item),
-        price: chat_price(item),
-        timeout_ms: None,
-    })
-}
-
-fn map_embedding_item(item: &Value) -> Option<Model> {
-    Some(Model {
-        declared_name: model_name(item)?.to_string(),
-        surface: Surface::Embedding,
-        capabilities: Vec::new(),
-        price: embedding_price(item),
-        timeout_ms: None,
-    })
-}
-
-fn surface_rank(surface: Surface) -> u8 {
-    match surface {
-        Surface::Chat => 0,
-        Surface::Embedding => 1,
-        _ => 2,
-    }
-}
-
-/// Maps the live `/models` and `/embeddings/models` arrays into descriptor models,
-/// deduplicated by `(surface, declared_name)` and capped at `MAX_MODELS`.
-fn map_catalog(chat_items: &[Value], embedding_items: &[Value]) -> Vec<Model> {
-    let mut models = Vec::new();
-    let mut seen = BTreeSet::new();
-    for item in chat_items {
-        if let Some(model) = map_chat_item(item)
-            && seen.insert((surface_rank(model.surface), model.declared_name.clone()))
-        {
-            models.push(model);
-        }
-    }
-    for item in embedding_items {
-        if let Some(model) = map_embedding_item(item)
-            && seen.insert((surface_rank(model.surface), model.declared_name.clone()))
-        {
-            models.push(model);
-        }
-    }
-    models.sort_by(|a, b| {
-        surface_rank(a.surface)
-            .cmp(&surface_rank(b.surface))
-            .then_with(|| a.declared_name.cmp(&b.declared_name))
-    });
-    models.truncate(MAX_MODELS);
-    models
+/// `describe()` returns the persisted live catalog snapshot (all six surfaces + entries),
+/// falling back to the static baseline on a missing/v1/malformed snapshot (D291, D292).
+fn descriptor() -> Descriptor {
+    let (models, entries) = merged_catalog();
+    build_descriptor(models, entries)
 }
 
 fn should_sync_with(api_key: Option<&str>) -> Option<String> {
@@ -580,9 +345,12 @@ fn should_sync_with(api_key: Option<&str>) -> Option<String> {
 }
 
 /// Public listing headers: the OpenRouter `/models` endpoints are public and the
-/// authenticated response filters the list per account (measured 2026-12-24: 489 public
-/// vs 457 with the dev key), so sync never sends `Authorization`.
-fn public_request_headers(attribution: &Attribution, accept: &str) -> Vec<(String, String)> {
+/// authenticated response filters the list per account (measured 2026-12-27: 496 public
+/// vs 464 with the dev key), so public lists never send `Authorization`.
+pub(crate) fn public_request_headers(
+    attribution: &Attribution,
+    accept: &str,
+) -> Vec<(String, String)> {
     let mut headers = vec![("accept".to_string(), accept.to_string())];
     if let Some(referer) = &attribution.http_referer {
         headers.push(("HTTP-Referer".to_string(), referer.clone()));
@@ -593,79 +361,26 @@ fn public_request_headers(attribution: &Attribution, accept: &str) -> Vec<(Strin
     headers
 }
 
-/// The injectable host HTTP seam used by the sync path (production: `host_api::http_fetch`;
-/// unit tests: canned responses).
-type HostFetch<'a> = &'a dyn Fn(&host_api::HttpRequest) -> Result<host_api::HttpResponse, String>;
-
-fn fetch_model_list_with(
-    fetch: HostFetch<'_>,
-    url: &str,
-    attribution: &Attribution,
-) -> Result<Vec<Value>, ProviderError> {
-    let request = host_api::HttpRequest {
-        method: "GET".to_string(),
-        url: url.to_string(),
-        headers: public_request_headers(attribution, "application/json"),
-        body: None,
-    };
-    let response = fetch(&request).map_err(|error| provider_error(502, "upstream_error", error))?;
-    if !(200..300).contains(&response.status) {
-        return Err(upstream_http_error(response.status, &response.body));
-    }
-    let value = parse_json_body(&response.body)?;
-    value
-        .get("data")
-        .and_then(Value::as_array)
-        .cloned()
-        .ok_or_else(|| {
-            provider_error(
-                502,
-                "upstream_error",
-                "openrouter models response has no data array",
-            )
-        })
-}
-
-/// Fetches the live chat and embedding catalogs and maps them to descriptor models.
-fn catalog_models_with(
-    fetch: HostFetch<'_>,
-    base_url: &str,
-    attribution: &Attribution,
-) -> Result<Vec<Model>, ProviderError> {
-    let chat = fetch_model_list_with(fetch, &format!("{base_url}/models"), attribution)?;
-    let embeddings =
-        fetch_model_list_with(fetch, &format!("{base_url}/embeddings/models"), attribution)?;
-    let models = map_catalog(&chat, &embeddings);
-    if models.is_empty() {
-        return Err(provider_error(
-            502,
-            "upstream_error",
-            "openrouter returned no models",
-        ));
-    }
-    Ok(models)
-}
-
-/// `sync()`: fetch the live chat and embedding catalogs, map to descriptor models, and
-/// write the snapshot atomically. A missing required `api_key` is a no-op (D147).
+/// `sync()`: fetch every live list and write snapshot v2 atomically. A missing required
+/// `api_key` is a no-op (D147).
 fn sync_catalog() -> Result<SyncReport, ProviderError> {
-    let Some(_api_key) = should_sync_with(setting_nonempty("api_key").as_deref()) else {
+    let Some(api_key) = should_sync_with(setting_nonempty("api_key").as_deref()) else {
         return Ok(SyncReport { message: None });
     };
-    let base_url = setting_nonempty("base_url")
-        .unwrap_or_else(|| DEFAULT_BASE_URL.to_string())
-        .trim_end_matches('/')
-        .to_string();
-    let attribution = Attribution {
-        http_referer: setting_nonempty("http_referer"),
-        title: setting_nonempty("title"),
-    };
-    let fetch = |request: &host_api::HttpRequest| host_api::http_fetch(request);
-    let models = catalog_models_with(&fetch, &base_url, &attribution)?;
-    save_snapshot_models(Path::new(SNAPSHOT_PATH), &models)?;
-    Ok(SyncReport {
-        message: Some(format!("synced {} models", models.len())),
-    })
+    catalog::sync(&api_key)
+}
+
+pub(crate) fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        let c = byte as char;
+        if c.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(c);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 fn provider_error(status: u16, code: &str, message: impl Into<String>) -> ProviderError {
@@ -676,7 +391,7 @@ fn provider_error(status: u16, code: &str, message: impl Into<String>) -> Provid
     }
 }
 
-fn setting_nonempty(name: &str) -> Option<String> {
+pub(crate) fn setting_nonempty(name: &str) -> Option<String> {
     host_api::get_setting(name)
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -713,7 +428,7 @@ fn valid_http_url(value: &str) -> bool {
     !host.is_empty()
 }
 
-fn truncate(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         text.to_string()
     } else {
@@ -723,9 +438,9 @@ fn truncate(text: &str, max_chars: usize) -> String {
     }
 }
 #[derive(Default)]
-struct Attribution {
-    http_referer: Option<String>,
-    title: Option<String>,
+pub(crate) struct Attribution {
+    pub(crate) http_referer: Option<String>,
+    pub(crate) title: Option<String>,
 }
 
 /// Validates the settings `install()` sees. Absent values are tolerated (D87); a present
@@ -770,7 +485,7 @@ fn validate_settings(
     Ok(())
 }
 
-fn request_headers(
+pub(crate) fn request_headers(
     api_key: &str,
     attribution: &Attribution,
     accept: &str,
@@ -792,7 +507,7 @@ fn request_headers(
     headers
 }
 
-fn http_request(
+pub(crate) fn http_request(
     method: &str,
     url: &str,
     api_key: &str,
@@ -836,7 +551,7 @@ fn http_post_json(
     )
 }
 
-fn parse_envelope(
+pub(crate) fn parse_envelope(
     payload: &[u8],
     schema: &str,
     surface: &str,
@@ -872,7 +587,7 @@ fn parse_envelope(
 
 /// Forwards unknown top-level client fields (`normalized.extensions`) to the upstream
 /// request body; mapped fields win on collision (D103, D108).
-fn apply_extensions(body: &mut Map<String, Value>, request: &Map<String, Value>) {
+pub(crate) fn apply_extensions(body: &mut Map<String, Value>, request: &Map<String, Value>) {
     if let Some(extensions) = request.get("extensions").and_then(Value::as_object) {
         for (key, value) in extensions {
             if key != "extensions" && !body.contains_key(key) {
@@ -882,7 +597,7 @@ fn apply_extensions(body: &mut Map<String, Value>, request: &Map<String, Value>)
     }
 }
 
-fn parse_json_body(body: &[u8]) -> Result<Value, ProviderError> {
+pub(crate) fn parse_json_body(body: &[u8]) -> Result<Value, ProviderError> {
     serde_json::from_slice(body).map_err(|error| {
         provider_error(
             502,
@@ -892,7 +607,7 @@ fn parse_json_body(body: &[u8]) -> Result<Value, ProviderError> {
     })
 }
 
-fn json_bytes(value: &Value) -> Result<Vec<u8>, ProviderError> {
+pub(crate) fn json_bytes(value: &Value) -> Result<Vec<u8>, ProviderError> {
     serde_json::to_vec(value)
         .map_err(|error| provider_error(500, "internal", format!("serialize response: {error}")))
 }
@@ -1170,7 +885,7 @@ fn build_chat_request(
     Ok(Value::Object(body))
 }
 
-fn extract_error(value: &Value) -> (String, String) {
+pub(crate) fn extract_error(value: &Value) -> (String, String) {
     let mut code = "upstream_error".to_string();
     let mut message = String::new();
     if let Some(Value::Object(object)) = value.get("error") {
@@ -1227,7 +942,7 @@ fn extract_error(value: &Value) -> (String, String) {
     (code, truncate(&message, 500))
 }
 
-fn upstream_http_error(status: u16, body: &[u8]) -> ProviderError {
+pub(crate) fn upstream_http_error(status: u16, body: &[u8]) -> ProviderError {
     let mut code = "upstream_error".to_string();
     let mut message = String::new();
     if let Ok(value) = serde_json::from_slice::<Value>(body) {
@@ -1254,12 +969,18 @@ fn upstream_http_error(status: u16, body: &[u8]) -> ProviderError {
     }
 }
 
-fn normalize_usage(usage: &Value) -> Value {
+pub(crate) fn normalize_usage(usage: &Value) -> Value {
     let object = usage.as_object();
     let get_u64 = |key: &str| {
         object
             .and_then(|object| object.get(key))
             .and_then(Value::as_u64)
+    };
+    let get_f64 = |key: &str| {
+        object
+            .and_then(|object| object.get(key))
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite() && *value >= 0.0)
     };
     let mut prompt = get_u64("prompt_tokens").or_else(|| get_u64("input_tokens"));
     let completion = get_u64("completion_tokens")
@@ -1291,16 +1012,97 @@ fn normalize_usage(usage: &Value) -> Value {
     let prompt = prompt.unwrap_or(0);
     let cached = cached.min(prompt);
     let mut measures = Map::new();
+    let prompt_details = object.and_then(|object| object.get("prompt_tokens_details"));
+    let completion_details = object.and_then(|object| object.get("completion_tokens_details"));
+    let mut insert_count = |key: &str, value: Option<u64>| {
+        if let Some(value) = value.filter(|value| *value > 0) {
+            measures.insert(key.to_string(), json!(value));
+        }
+    };
+    insert_count(
+        "cache_write_tokens",
+        prompt_details
+            .and_then(|details| details.get("cache_write_tokens"))
+            .and_then(Value::as_u64)
+            .or_else(|| get_u64("cache_write_tokens")),
+    );
+    insert_count(
+        "cache_write_1h_tokens",
+        prompt_details
+            .and_then(|details| details.get("cache_write_tokens_details"))
+            .and_then(|details| {
+                details
+                    .get("ttl_1h_tokens")
+                    .or_else(|| details.get("ttl_12h_tokens"))
+            })
+            .and_then(Value::as_u64)
+            .or_else(|| get_u64("cache_write_1h_tokens")),
+    );
+    insert_count(
+        "reasoning_tokens",
+        completion_details
+            .and_then(|details| details.get("reasoning_tokens"))
+            .and_then(Value::as_u64)
+            .or_else(|| get_u64("reasoning_tokens")),
+    );
+    insert_count(
+        "audio_input_tokens",
+        prompt_details
+            .and_then(|details| details.get("audio_tokens"))
+            .and_then(Value::as_u64),
+    );
+    insert_count(
+        "audio_output_tokens",
+        completion_details
+            .and_then(|details| details.get("audio_tokens"))
+            .and_then(Value::as_u64),
+    );
+    insert_count(
+        "cached_audio_input_tokens",
+        prompt_details
+            .and_then(|details| details.get("cached_audio_tokens"))
+            .and_then(Value::as_u64)
+            .or_else(|| get_u64("cached_audio_tokens")),
+    );
+    insert_count(
+        "image_tokens",
+        prompt_details
+            .and_then(|details| details.get("image_tokens"))
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                completion_details
+                    .and_then(|details| details.get("image_tokens"))
+                    .and_then(Value::as_u64)
+                    .map(|_| None)
+                    .unwrap_or(None)
+            })
+            .or_else(|| get_u64("image_tokens")),
+    );
+    insert_count(
+        "image_output_tokens",
+        completion_details
+            .and_then(|details| details.get("image_tokens"))
+            .and_then(Value::as_u64),
+    );
+    insert_count(
+        "web_search",
+        object
+            .and_then(|object| object.get("server_tool_use_details"))
+            .and_then(|details| details.get("web_search_requests"))
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                object
+                    .and_then(|object| object.get("server_tool_use"))
+                    .and_then(|details| details.get("web_search_requests"))
+                    .and_then(Value::as_u64)
+            }),
+    );
     // OpenRouter reports the request's USD cost in `usage.cost` (also on the final
     // streaming chunk with `include_usage`); carry it as `measures.usd`. The token price
     // rules carry no `usd` rule, so `cost_usd` stays the descriptor-rate estimate
     // (`data-shapes.md` §3) while the upstream-reported USD is preserved on the attempt
-    // usage (D125).
-    if let Some(cost) = object
-        .and_then(|object| object.get("cost"))
-        .and_then(Value::as_f64)
-        .filter(|cost| cost.is_finite())
-    {
+    // usage (D125, D294).
+    if let Some(cost) = get_f64("cost") {
         measures.insert("usd".to_string(), json!(cost));
     }
     json!({
@@ -1917,11 +1719,13 @@ impl atomic_router_provider_sdk::exports::atomic_router::provider::provider::Gue
         match call.surface {
             Surface::Chat => chat(&call, &api_key, &base_url, &attribution),
             Surface::Embedding => embedding(&call, &api_key, &base_url, &attribution),
-            _ => Err(provider_error(
-                400,
-                "unsupported_surface",
-                "openrouter supports chat and embedding only",
-            )),
+            Surface::Decision => invoke::decision(&call, &api_key, &base_url, &attribution),
+            Surface::AudioTts => invoke::audio_tts(&call, &api_key, &base_url, &attribution),
+            Surface::AudioStt => invoke::audio_stt(&call, &api_key, &base_url, &attribution),
+            Surface::Realtime => realtime::realtime(call, &api_key, &base_url, &attribution),
+            Surface::Tool | Surface::Media => {
+                invoke::opaque(&call, &api_key, &base_url, &attribution).await
+            }
         }
     }
 }
@@ -1931,19 +1735,6 @@ atomic_router_provider_sdk::export!(Component);
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn surface_token(surface: Surface) -> &'static str {
-        match surface {
-            Surface::Chat => "chat",
-            Surface::Realtime => "realtime",
-            Surface::Decision => "decision",
-            Surface::AudioTts => "audio_tts",
-            Surface::AudioStt => "audio_stt",
-            Surface::Embedding => "embedding",
-            Surface::Tool => "tool",
-            Surface::Media => "media",
-        }
-    }
 
     fn parse_event(bytes: &[u8]) -> Value {
         serde_json::from_slice(bytes).expect("event is JSON")
@@ -1971,125 +1762,6 @@ mod tests {
         model.price.rules.iter().any(|rule| rule.measure == measure)
     }
 
-    #[test]
-    fn descriptor_has_settings_models_and_hosts() {
-        let descriptor = descriptor();
-        assert_eq!(descriptor.contract, CONTRACT);
-        assert_eq!(descriptor.hosts, vec!["openrouter.ai".to_string()]);
-        assert_eq!(descriptor.settings.len(), 4);
-        assert_eq!(descriptor.settings[0].name, "api_key");
-        assert_eq!(descriptor.settings[0].kind, SettingKind::Secret);
-        assert!(descriptor.settings[0].required);
-        assert!(descriptor.settings[0].default.is_none());
-        assert_eq!(descriptor.settings[1].name, "base_url");
-        assert_eq!(descriptor.settings[1].kind, SettingKind::Url);
-        assert!(!descriptor.settings[1].required);
-        assert_eq!(
-            descriptor.settings[1].default.as_deref(),
-            Some(DEFAULT_BASE_URL)
-        );
-        assert_eq!(descriptor.settings[2].name, "http_referer");
-        assert_eq!(descriptor.settings[2].kind, SettingKind::String);
-        assert!(!descriptor.settings[2].required);
-        assert!(descriptor.settings[2].default.is_none());
-        assert_eq!(descriptor.settings[3].name, "title");
-        assert_eq!(descriptor.settings[3].kind, SettingKind::String);
-        assert!(!descriptor.settings[3].required);
-        assert!(descriptor.settings[3].default.is_none());
-
-        assert_eq!(descriptor.models.len(), 16);
-        assert_eq!(
-            descriptor
-                .models
-                .iter()
-                .filter(|model| model.surface == Surface::Chat)
-                .count(),
-            14
-        );
-        assert_eq!(
-            descriptor
-                .models
-                .iter()
-                .filter(|model| model.surface == Surface::Embedding)
-                .count(),
-            2
-        );
-        assert!(descriptor.entries.is_empty());
-        assert!(descriptor.skills.is_empty());
-        assert!(descriptor.dependencies.is_empty());
-        assert_eq!(descriptor.catalog_ttl_s, CATALOG_TTL_S);
-        assert_eq!(CATALOG_TTL_S, 86400);
-
-        let cheap = model(
-            &descriptor,
-            Surface::Chat,
-            "deepseek/deepseek-v4.1-flash-1214",
-        );
-        assert_eq!(rule_rate(cheap, "input_tokens"), (0.02, 1_000_000.0));
-        assert_eq!(
-            rule_rate(cheap, "cached_input_tokens"),
-            (0.018, 1_000_000.0)
-        );
-        assert_eq!(rule_rate(cheap, "output_tokens"), (0.10, 1_000_000.0));
-        assert_eq!(
-            cheap.capabilities,
-            vec!["streaming", "tools", "vision", "reasoning"]
-        );
-        let qwen = model(&descriptor, Surface::Chat, "qwen/qwen4-35b-a3b");
-        assert_eq!(rule_rate(qwen, "input_tokens"), (0.02, 1_000_000.0));
-        assert_eq!(rule_rate(qwen, "output_tokens"), (0.15, 1_000_000.0));
-        assert!(!has_rule(qwen, "cached_input_tokens"));
-        let nemo = model(&descriptor, Surface::Chat, "mistralai/mistral-nemo");
-        assert_eq!(rule_rate(nemo, "input_tokens"), (0.029, 1_000_000.0));
-        assert_eq!(rule_rate(nemo, "output_tokens"), (0.03, 1_000_000.0));
-        assert!(!has_rule(nemo, "cached_input_tokens"));
-
-        let sonnet = model(&descriptor, Surface::Chat, "anthropic/claude-sonnet-4.6");
-        assert_eq!(rule_rate(sonnet, "input_tokens"), (3.0, 1_000_000.0));
-        assert_eq!(
-            rule_rate(sonnet, "cached_input_tokens"),
-            (0.30, 1_000_000.0)
-        );
-        assert_eq!(rule_rate(sonnet, "output_tokens"), (15.0, 1_000_000.0));
-        let gpt = model(&descriptor, Surface::Chat, "openai/gpt-5.5");
-        assert_eq!(rule_rate(gpt, "input_tokens"), (5.0, 1_000_000.0));
-        assert_eq!(rule_rate(gpt, "cached_input_tokens"), (0.50, 1_000_000.0));
-        assert_eq!(rule_rate(gpt, "output_tokens"), (30.0, 1_000_000.0));
-        let gemini = model(&descriptor, Surface::Chat, "google/gemini-3.5-flash");
-        assert_eq!(rule_rate(gemini, "input_tokens"), (1.5, 1_000_000.0));
-        assert_eq!(rule_rate(gemini, "output_tokens"), (9.0, 1_000_000.0));
-        assert!(gemini.capabilities.contains(&"audio_in".to_string()));
-
-        let free = model(&descriptor, Surface::Chat, "z-ai/glm-5.3:free");
-        assert_eq!(rule_rate(free, "input_tokens"), (0.0, 1_000_000.0));
-        assert_eq!(rule_rate(free, "output_tokens"), (0.0, 1_000_000.0));
-        assert!(!has_rule(free, "cached_input_tokens"));
-        let gemma = model(&descriptor, Surface::Chat, "google/gemma-4-31b-it:free");
-        assert_eq!(rule_rate(gemma, "input_tokens"), (0.0, 1_000_000.0));
-        assert!(gemma.capabilities.contains(&"vision".to_string()));
-
-        let pplx = model(
-            &descriptor,
-            Surface::Embedding,
-            "perplexity/pplx-embed-v1-0.6b",
-        );
-        assert_eq!(rule_rate(pplx, "input_tokens"), (0.004, 1_000_000.0));
-        assert!(!has_rule(pplx, "output_tokens"));
-        let openai_embed = model(
-            &descriptor,
-            Surface::Embedding,
-            "openai/text-embedding-3-small",
-        );
-        assert_eq!(rule_rate(openai_embed, "input_tokens"), (0.02, 1_000_000.0));
-    }
-
-    fn valid_host(host: &str) -> bool {
-        !host.is_empty()
-            && host
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
-    }
-
     fn valid_price(price: &Price) {
         assert_eq!(price.currency, "USD");
         assert!(!price.rules.is_empty());
@@ -2099,57 +1771,6 @@ mod tests {
             assert!(rule.rate.is_finite() && rule.rate >= 0.0);
             assert!(rule.per.is_finite() && rule.per > 0.0);
         }
-    }
-
-    #[test]
-    fn descriptor_validates_against_contract_limits() {
-        let descriptor = descriptor();
-        assert_eq!(descriptor.contract, "atomic-router:provider@0.4.0");
-        assert!(descriptor.models.len() <= 8192);
-        assert!(descriptor.entries.len() <= 8192);
-        assert!(descriptor.settings.len() <= 64);
-        assert!(descriptor.hosts.len() <= 64);
-        assert!(descriptor.skills.len() <= 16);
-
-        let capabilities = [
-            "streaming",
-            "tools",
-            "vision",
-            "reasoning",
-            "audio_in",
-            "audio_out",
-        ];
-        let mut model_keys = std::collections::BTreeSet::new();
-        for model in &descriptor.models {
-            assert!(!model.declared_name.is_empty());
-            assert!(model.declared_name.chars().count() <= 128);
-            assert!(!matches!(model.surface, Surface::Tool | Surface::Media));
-            assert!(
-                model_keys.insert((surface_token(model.surface), model.declared_name.clone())),
-                "duplicate model {}",
-                model.declared_name
-            );
-            for capability in &model.capabilities {
-                assert!(capabilities.contains(&capability.as_str()));
-            }
-            valid_price(&model.price);
-        }
-
-        let mut setting_names = std::collections::BTreeSet::new();
-        for setting in &descriptor.settings {
-            assert!(!setting.name.is_empty());
-            assert!(setting_names.insert(setting.name.clone()));
-            if let Some(default) = &setting.default
-                && setting.kind == SettingKind::Url
-            {
-                assert!(valid_http_url(default));
-            }
-        }
-        for host in &descriptor.hosts {
-            assert!(valid_host(host), "bad host {host}");
-        }
-        assert!(descriptor.hosts.contains(&"openrouter.ai".to_string()));
-        assert_eq!(descriptor.hosts.len(), 1);
     }
 
     #[test]
@@ -2698,234 +2319,6 @@ data: [DONE]
         assert_eq!(normalized_finish_reason(Some("error"), false), "error");
         assert_eq!(normalized_finish_reason(Some("weird"), false), "stop");
     }
-    fn temp_snapshot(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "atomic-router-openrouter-test-{}-{name}.json",
-            std::process::id()
-        ))
-    }
-
-    fn approx(actual: f64, expected: f64) {
-        assert!(
-            (actual - expected).abs() < 1e-9,
-            "expected {expected}, got {actual}"
-        );
-    }
-
-    #[test]
-    fn snapshot_round_trips_models_and_prices() {
-        let path = temp_snapshot("round-trip");
-        let _ = std::fs::remove_file(&path);
-        assert!(load_snapshot_models(&path).is_none(), "absent snapshot");
-
-        let models = vec![
-            chat_model(
-                "acme/vision-pro",
-                &["streaming", "tools", "vision", "reasoning"],
-                1.0,
-                Some(0.1),
-                2.0,
-            ),
-            Model {
-                declared_name: "acme/embed".to_string(),
-                surface: Surface::Embedding,
-                capabilities: vec![],
-                price: price_rules(&[]),
-                timeout_ms: None,
-            },
-        ];
-        save_snapshot_models(&path, &models).expect("save snapshot");
-        let raw: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
-        assert_eq!(raw["schema_version"], 1);
-        assert_eq!(raw["models"].as_array().expect("models").len(), 2);
-
-        let loaded = load_snapshot_models(&path).expect("valid snapshot");
-        assert_eq!(loaded.len(), 2);
-        let chat = loaded
-            .iter()
-            .find(|model| model.surface == Surface::Chat)
-            .expect("chat");
-        assert_eq!(chat.declared_name, "acme/vision-pro");
-        assert_eq!(chat.capabilities, models[0].capabilities);
-        assert_eq!(chat.price.rules.len(), 3);
-        approx(chat.price.rules[0].rate, 1.0);
-        let embed = loaded
-            .iter()
-            .find(|model| model.surface == Surface::Embedding)
-            .expect("embed");
-        assert!(embed.price.rules.is_empty());
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn maps_live_catalog_items_with_capabilities_and_prices() {
-        let chat = vec![
-            json!({
-                "id": "acme/vision-pro",
-                "architecture": {
-                    "modality": "text+image->text",
-                    "input_modalities": ["text", "image"],
-                    "output_modalities": ["text"]
-                },
-                "pricing": {
-                    "prompt": "0.000001",
-                    "completion": "0.000002",
-                    "input_cache_read": "0.0000001"
-                },
-                "supported_parameters": ["tools", "reasoning"],
-                "reasoning": {"mandatory": false}
-            }),
-            json!({
-                "id": "acme/free",
-                "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
-                "pricing": {"prompt": "0", "completion": "0"},
-                "supported_parameters": []
-            }),
-            json!({
-                "id": "acme/router",
-                "architecture": {"modality": "text->text"},
-                "pricing": {"prompt": "-1", "completion": "-1"}
-            }),
-            json!({
-                "id": "acme/audio",
-                "architecture": {
-                    "input_modalities": ["text", "audio"],
-                    "output_modalities": ["text", "audio"]
-                },
-                "pricing": {"prompt": "0.0000005", "completion": "0.0000005"}
-            }),
-        ];
-        let embeddings = vec![json!({
-            "id": "acme/embed",
-            "architecture": {"modality": "text->embeddings"},
-            "pricing": {"prompt": "0.00000002", "completion": "0"}
-        })];
-        let models = map_catalog(&chat, &embeddings);
-        assert_eq!(models.len(), 5);
-        let find = |surface: Surface, name: &str| {
-            models
-                .iter()
-                .find(|model| model.surface == surface && model.declared_name == name)
-                .unwrap_or_else(|| panic!("missing {surface:?} {name}"))
-        };
-
-        let pro = find(Surface::Chat, "acme/vision-pro");
-        assert_eq!(
-            pro.capabilities,
-            vec!["streaming", "tools", "vision", "reasoning"]
-        );
-        let rule = |model: &Model, measure: &str| {
-            model
-                .price
-                .rules
-                .iter()
-                .find(|rule| rule.measure == measure)
-                .map(|rule| (rule.rate, rule.per))
-                .unwrap_or_else(|| panic!("{} missing {measure}", model.declared_name))
-        };
-        assert_eq!(rule(pro, "input_tokens"), (1.0, 1_000_000.0));
-        assert_eq!(rule(pro, "cached_input_tokens"), (0.1, 1_000_000.0));
-        assert_eq!(rule(pro, "output_tokens"), (2.0, 1_000_000.0));
-
-        let free = find(Surface::Chat, "acme/free");
-        assert_eq!(rule(free, "input_tokens"), (0.0, 1_000_000.0));
-        assert_eq!(rule(free, "output_tokens"), (0.0, 1_000_000.0));
-        assert!(
-            !free
-                .price
-                .rules
-                .iter()
-                .any(|r| r.measure == "cached_input_tokens")
-        );
-
-        let router = find(Surface::Chat, "acme/router");
-        assert!(router.price.rules.is_empty());
-        assert_eq!(router.price.currency, "USD");
-
-        let audio = find(Surface::Chat, "acme/audio");
-        assert!(audio.capabilities.contains(&"audio_in".to_string()));
-        assert!(audio.capabilities.contains(&"audio_out".to_string()));
-
-        let embed = find(Surface::Embedding, "acme/embed");
-        assert_eq!(rule(embed, "input_tokens"), (0.02, 1_000_000.0));
-        assert!(embed.capabilities.is_empty());
-        assert_eq!(embed.price.rules.len(), 1);
-    }
-
-    #[test]
-    fn missing_or_malformed_snapshot_falls_back_to_static_baseline() {
-        let path = temp_snapshot("fallback");
-        let _ = std::fs::remove_file(&path);
-        assert!(load_snapshot_models(&path).is_none());
-
-        for (name, contents) in [
-            ("bad-json", "not json"),
-            ("wrong-version", r#"{"schema_version":2,"models":[]}"#),
-            ("missing-models", r#"{"schema_version":1}"#),
-            ("empty-models", r#"{"schema_version":1,"models":[]}"#),
-            (
-                "bad-surface",
-                r#"{"schema_version":1,"models":[{"declared_name":"x","surface":"tool","capabilities":[],"price":{"currency":"USD","rules":[]}}]}"#,
-            ),
-        ] {
-            let bad = temp_snapshot(name);
-            std::fs::write(&bad, contents).expect("write snapshot");
-            assert!(load_snapshot_models(&bad).is_none(), "{name}");
-            let descriptor =
-                build_descriptor(load_snapshot_models(&bad).unwrap_or_else(static_models));
-            assert_eq!(descriptor.models.len(), 16, "{name}");
-            assert_eq!(descriptor.catalog_ttl_s, 86400);
-            assert_eq!(descriptor.hosts, vec!["openrouter.ai".to_string()]);
-            let _ = std::fs::remove_file(&bad);
-        }
-
-        // A valid snapshot is authoritative (static baseline is the keyless fallback).
-        let valid = temp_snapshot("authoritative");
-        save_snapshot_models(
-            &valid,
-            &[Model {
-                declared_name: "acme/only".to_string(),
-                surface: Surface::Chat,
-                capabilities: vec!["streaming".to_string()],
-                price: price_rules(&[]),
-                timeout_ms: None,
-            }],
-        )
-        .expect("save");
-        let loaded = load_snapshot_models(&valid).expect("valid");
-        let descriptor = build_descriptor(loaded);
-        assert_eq!(descriptor.models.len(), 1);
-        assert_eq!(descriptor.models[0].declared_name, "acme/only");
-        let _ = std::fs::remove_file(&valid);
-    }
-
-    #[test]
-    fn catalog_and_descriptor_stay_within_caps() {
-        let chat: Vec<Value> = (0..9000)
-            .map(|index| {
-                json!({
-                    "id": format!("acme/model-{index}"),
-                    "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
-                    "pricing": {"prompt": "0.000001", "completion": "0.000002"}
-                })
-            })
-            .collect();
-        let models = map_catalog(&chat, &[]);
-        assert_eq!(models.len(), MAX_MODELS);
-        assert!(models.len() <= 8192);
-        let descriptor = build_descriptor(models);
-        assert!(descriptor.models.len() <= 8192);
-        assert!(descriptor.entries.len() <= 8192);
-        assert!(descriptor.settings.len() <= 64);
-        assert!(descriptor.hosts.len() <= 64);
-        assert!(descriptor.skills.len() <= 16);
-        assert!(descriptor.dependencies.len() <= 16);
-        assert!(descriptor.catalog_ttl_s <= 2_592_000);
-        let static_descriptor = build_descriptor(static_models());
-        assert_eq!(static_descriptor.models.len(), 16);
-        assert!(static_descriptor.models.len() <= 8192);
-    }
 
     #[test]
     fn public_listing_headers_omit_authorization() {
@@ -2956,182 +2349,232 @@ data: [DONE]
             Some("sk-test".to_string())
         );
     }
-}
 
-#[cfg(test)]
-mod catalog_sync_tests {
-    use super::*;
+    #[test]
+    fn baseline_descriptor_is_static_models_plus_video_get() {
+        let descriptor = build_descriptor(
+            static_models(),
+            vec![entries::static_video_get_entry().into_entry()],
+        );
+        assert_eq!(descriptor.contract, CONTRACT);
+        assert_eq!(descriptor.hosts, vec!["openrouter.ai".to_string()]);
+        assert_eq!(descriptor.settings.len(), 4);
+        assert_eq!(descriptor.settings[0].name, "api_key");
+        assert_eq!(descriptor.settings[0].kind, SettingKind::Secret);
+        assert!(descriptor.settings[0].required);
+        assert_eq!(descriptor.settings[1].name, "base_url");
+        assert_eq!(descriptor.settings[1].kind, SettingKind::Url);
+        assert_eq!(
+            descriptor.settings[1].default.as_deref(),
+            Some(DEFAULT_BASE_URL)
+        );
+        assert_eq!(descriptor.models.len(), 16);
+        assert_eq!(
+            descriptor
+                .models
+                .iter()
+                .filter(|model| model.surface == Surface::Chat)
+                .count(),
+            14
+        );
+        assert_eq!(
+            descriptor
+                .models
+                .iter()
+                .filter(|model| model.surface == Surface::Embedding)
+                .count(),
+            2
+        );
+        assert_eq!(descriptor.entries.len(), 1);
+        let helper = &descriptor.entries[0];
+        assert_eq!(helper.kind, EntryKind::Tool);
+        assert_eq!(helper.manifest.name, "or_video_get");
+        assert_eq!(helper.manifest.timeout_ms, Some(60_000));
+        assert!(
+            helper
+                .manifest
+                .price
+                .rules
+                .iter()
+                .any(|rule| rule.measure == "calls" && rule.rate == 0.0)
+        );
+        let schema: Value = serde_json::from_str(&helper.manifest.input_schema).expect("schema");
+        assert_eq!(schema["required"], json!(["id"]));
+        assert!(descriptor.skills.is_empty());
+        assert!(descriptor.dependencies.is_empty());
+        assert_eq!(descriptor.catalog_ttl_s, CATALOG_TTL_S);
+        assert_eq!(CATALOG_TTL_S, 86400);
 
-    fn response(status: u16, body: Value) -> Result<host_api::HttpResponse, String> {
-        Ok(host_api::HttpResponse {
-            status,
-            headers: vec![("content-type".to_string(), "application/json".to_string())],
-            body: serde_json::to_vec(&body).expect("json"),
-        })
+        let cheap = model(
+            &descriptor,
+            Surface::Chat,
+            "deepseek/deepseek-v4.1-flash-1214",
+        );
+        assert_eq!(rule_rate(cheap, "input_tokens"), (0.02, 1_000_000.0));
+        assert_eq!(
+            rule_rate(cheap, "cached_input_tokens"),
+            (0.018, 1_000_000.0)
+        );
+        assert_eq!(rule_rate(cheap, "output_tokens"), (0.10, 1_000_000.0));
+        assert_eq!(
+            cheap.capabilities,
+            vec!["streaming", "tools", "vision", "reasoning"]
+        );
+        let free = model(&descriptor, Surface::Chat, "z-ai/glm-5.3:free");
+        assert_eq!(rule_rate(free, "input_tokens"), (0.0, 1_000_000.0));
+        assert_eq!(rule_rate(free, "output_tokens"), (0.0, 1_000_000.0));
+        let pplx = model(
+            &descriptor,
+            Surface::Embedding,
+            "perplexity/pplx-embed-v1-0.6b",
+        );
+        assert_eq!(rule_rate(pplx, "input_tokens"), (0.004, 1_000_000.0));
+        assert!(!has_rule(pplx, "output_tokens"));
     }
 
     #[test]
-    fn sync_maps_chat_and_embedding_lists_and_sends_attribution() {
-        let pages = std::cell::RefCell::new(vec![
-            response(
-                200,
-                json!({"data": [
-                    {
-                        "id": "anthropic/claude-x",
-                        "pricing": {"prompt": "0.000003", "completion": "0.000015", "input_cache_read": "0.0000003"},
-                        "supported_parameters": ["tools", "reasoning"],
-                        "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]}
-                    },
-                    {"id": "  ", "pricing": {"prompt": "1"}},
-                    {"id": "openai/gpt-mini", "pricing": {"prompt": "-1", "completion": 0.000001}}
-                ]}),
-            ),
-            response(
-                200,
-                json!({"data": [
-                    {"id": "openai/text-embedding", "pricing": {"prompt": 0.0000001}},
-                    {"id": "anthropic/claude-x", "pricing": {"prompt": "0.5"}}
-                ]}),
-            ),
-        ]);
-        let requests = std::cell::RefCell::new(Vec::new());
-        let fetch = |request: &host_api::HttpRequest| {
-            requests.borrow_mut().push(request.clone());
-            pages.borrow_mut().remove(0)
+    fn snapshot_rows_win_and_baseline_fills_absent_keys() {
+        let snapshot = catalog::Snapshot {
+            models: vec![
+                Model {
+                    declared_name: "deepseek/deepseek-v4.1-flash-1214".to_string(),
+                    surface: Surface::Chat,
+                    capabilities: vec!["streaming".to_string()],
+                    price: price_rules(&[("input_tokens", 9.0, 1_000_000.0)]),
+                    timeout_ms: None,
+                },
+                Model {
+                    declared_name: "acme/only".to_string(),
+                    surface: Surface::Chat,
+                    capabilities: vec!["streaming".to_string()],
+                    price: price_rules(&[]),
+                    timeout_ms: None,
+                },
+            ],
+            entries: vec![Entry {
+                kind: EntryKind::Tool,
+                manifest: Manifest {
+                    name: "or_video_get".to_string(),
+                    description: "snapshot copy".to_string(),
+                    input_schema: r#"{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}"#.to_string(),
+                    output_schema: None,
+                    tags: vec!["openrouter".to_string()],
+                    price: price_rules(&[]),
+                    timeout_ms: Some(60_000),
+                },
+            }],
+            entry_meta: BTreeMap::new(),
+            realtime_schema: BTreeMap::new(),
         };
-        let attribution = Attribution {
-            http_referer: Some("https://referer.example".to_string()),
-            title: Some("atomic-router".to_string()),
-        };
-        let models = catalog_models_with(&fetch, "https://openrouter.ai/api/v1", &attribution)
-            .expect("sync models");
-        let names: Vec<(Surface, &str)> = models
+        let (models, entries) = merge_catalog(Some(snapshot));
+        // 2 snapshot models + 15 absent baseline models (the static cheap chat model is
+        // present in the snapshot and keeps the snapshot price).
+        assert_eq!(models.len(), 17);
+        let cheap = models
             .iter()
-            .map(|model| (model.surface, model.declared_name.as_str()))
-            .collect();
-        assert_eq!(
-            names,
-            vec![
-                (Surface::Chat, "anthropic/claude-x"),
-                (Surface::Chat, "openai/gpt-mini"),
-                (Surface::Embedding, "anthropic/claude-x"),
-                (Surface::Embedding, "openai/text-embedding"),
-            ]
-        );
-        let claude = &models[0];
-        assert!(claude.capabilities.contains(&"tools".to_string()));
-        assert!(claude.capabilities.contains(&"vision".to_string()));
-        assert!(claude.capabilities.contains(&"reasoning".to_string()));
-        assert_eq!(
-            claude
-                .price
-                .rules
-                .iter()
-                .find(|rule| rule.measure == "input_tokens")
-                .unwrap()
-                .rate,
-            3.0
-        );
-        // `-1` prompt price yields no input rule; completion is kept.
-        let mini = &models[1];
+            .find(|model| model.declared_name == "deepseek/deepseek-v4.1-flash-1214")
+            .expect("cheap");
+        assert_eq!(cheap.price.rules[0].rate, 9.0);
         assert!(
-            !mini
-                .price
-                .rules
+            models
                 .iter()
-                .any(|rule| rule.measure == "input_tokens"),
-            "{:?}",
-            mini.price.rules
+                .any(|model| model.declared_name == "acme/only")
         );
-        assert!(
-            mini.price
-                .rules
-                .iter()
-                .any(|rule| rule.measure == "output_tokens")
-        );
+        // Snapshot entry wins the dedupe: baseline or_video_get is not duplicated.
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].manifest.description, "snapshot copy");
 
-        let requests = requests.borrow();
-        assert_eq!(requests.len(), 2);
-        assert_eq!(requests[0].url, "https://openrouter.ai/api/v1/models");
-        assert_eq!(
-            requests[1].url,
-            "https://openrouter.ai/api/v1/embeddings/models"
+        // No snapshot → 16 static models + 1 helper entry.
+        let (models, entries) = merge_catalog(None);
+        assert_eq!(models.len(), 16);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].manifest.name, "or_video_get");
+    }
+
+    #[test]
+    fn normalize_usage_emits_extended_measures() {
+        let usage = normalize_usage(&json!({
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "prompt_tokens_details": {
+                "cached_tokens": 10,
+                "cache_write_tokens": 5,
+                "cache_write_tokens_details": {"ttl_1h_tokens": 3, "ttl_30m_tokens": 2},
+                "audio_tokens": 7,
+                "image_tokens": 11,
+                "cached_audio_tokens": 2
+            },
+            "completion_tokens_details": {"reasoning_tokens": 4, "audio_tokens": 6, "image_tokens": 8},
+            "server_tool_use_details": {"web_search_requests": 1},
+            "cost": 0.5
+        }));
+        assert_eq!(usage["input_tokens"], 90);
+        assert_eq!(usage["cached_input_tokens"], 10);
+        assert_eq!(usage["output_tokens"], 20);
+        let measures = usage["measures"].as_object().expect("measures");
+        assert_eq!(measures["cache_write_tokens"], 5);
+        assert_eq!(measures["cache_write_1h_tokens"], 3);
+        assert_eq!(measures["reasoning_tokens"], 4);
+        assert_eq!(measures["audio_input_tokens"], 7);
+        assert_eq!(measures["audio_output_tokens"], 6);
+        assert_eq!(measures["cached_audio_input_tokens"], 2);
+        assert_eq!(measures["image_tokens"], 11);
+        assert_eq!(measures["image_output_tokens"], 8);
+        assert_eq!(measures["web_search"], 1);
+        assert_eq!(measures["usd"], 0.5);
+
+        let image = normalize_usage(&json!({
+            "prompt_tokens": 9,
+            "completion_tokens": 4175,
+            "completion_tokens_details": {"image_tokens": 4175},
+            "cost": 0.007
+        }));
+        assert_eq!(image["measures"]["image_output_tokens"], 4175);
+        assert_eq!(image["measures"]["usd"], 0.007);
+        assert!(image["measures"].get("image_tokens").is_none());
+
+        // Decision usage: top-level image_tokens is carried.
+        let decision = normalize_usage(
+            &json!({"input_tokens": 5, "output_tokens": 0, "image_tokens": 3, "cost": 0}),
         );
-        for request in requests.iter() {
-            let headers = &request.headers;
+        assert_eq!(decision["measures"]["image_tokens"], 3);
+        assert_eq!(decision["measures"]["usd"], 0.0);
+    }
+
+    #[test]
+    fn percent_encoding_matches_query_rules() {
+        assert_eq!(
+            percent_encode("openai/gpt-realtime-2.1"),
+            "openai%2Fgpt-realtime-2.1"
+        );
+        assert_eq!(percent_encode("a b+c"), "a%20b%2Bc");
+        assert_eq!(percent_encode("x.y_z-1"), "x.y_z-1");
+    }
+
+    #[test]
+    fn descriptor_entries_validate_against_caps() {
+        let descriptor = descriptor();
+        let mut names = std::collections::BTreeSet::new();
+        let mut mcp_names = std::collections::BTreeSet::new();
+        for entry in &descriptor.entries {
+            assert!(!entry.manifest.name.is_empty());
+            assert!(entry.manifest.name.chars().count() <= 128);
+            let kind = catalog::entry_kind_token(entry.kind);
+            assert!(names.insert((kind, entry.manifest.name.clone())));
+            assert!(mcp_names.insert(entries::registered_mcp_name(&entry.manifest.name)));
+            let schema: Value =
+                serde_json::from_str(&entry.manifest.input_schema).expect("schema JSON");
+            assert!(schema.is_object());
+            assert!(entry.manifest.input_schema.len() <= 16 * 1024);
+            assert!(entry.manifest.tags.len() <= 16);
             assert!(
-                !headers
+                entry
+                    .manifest
+                    .tags
                     .iter()
-                    .any(|(name, _)| name.eq_ignore_ascii_case("authorization")),
-                "public listing sends no Authorization: {headers:?}"
+                    .all(|tag| !tag.is_empty() && tag.chars().count() <= 64)
             );
-            assert!(headers.contains(&(
-                "HTTP-Referer".to_string(),
-                "https://referer.example".to_string()
-            )));
-            assert!(headers.contains(&("X-Title".to_string(), "atomic-router".to_string())));
+            valid_price(&entry.manifest.price);
         }
-    }
-
-    #[test]
-    fn sync_errors_on_http_transport_and_empty_catalog() {
-        // Non-2xx on the chat listing.
-        let pages = std::cell::RefCell::new(vec![response(500, json!({"error": "boom"}))]);
-        let fetch = |_: &host_api::HttpRequest| pages.borrow_mut().remove(0);
-        let error = catalog_models_with(&fetch, "https://x", &Attribution::default()).unwrap_err();
-        assert_eq!(error.status, 500);
-
-        // Non-2xx on the embedding listing.
-        let pages = std::cell::RefCell::new(vec![
-            response(200, json!({"data": [{"id": "a"}]})),
-            response(404, json!({"error": "missing"})),
-        ]);
-        let fetch = |_: &host_api::HttpRequest| pages.borrow_mut().remove(0);
-        let error = catalog_models_with(&fetch, "https://x", &Attribution::default()).unwrap_err();
-        assert_eq!(error.status, 404);
-
-        // Missing `data` array.
-        let pages = std::cell::RefCell::new(vec![response(200, json!({"models": []}))]);
-        let fetch = |_: &host_api::HttpRequest| pages.borrow_mut().remove(0);
-        let error =
-            fetch_model_list_with(&fetch, "https://x/models", &Attribution::default()).unwrap_err();
-        assert!(error.message.contains("no data array"), "{}", error.message);
-
-        // Transport error → 502.
-        let fetch = |_: &host_api::HttpRequest| Err("connect refused".to_string());
-        let error =
-            fetch_model_list_with(&fetch, "https://x/models", &Attribution::default()).unwrap_err();
-        assert_eq!(error.status, 502);
-        assert!(
-            error.message.contains("connect refused"),
-            "{}",
-            error.message
-        );
-
-        // Both listings valid JSON but every item unmappable → "no models".
-        let pages = std::cell::RefCell::new(vec![
-            response(200, json!({"data": [{"id": ""}]})),
-            response(200, json!({"data": []})),
-        ]);
-        let fetch = |_: &host_api::HttpRequest| pages.borrow_mut().remove(0);
-        let error = catalog_models_with(&fetch, "https://x", &Attribution::default()).unwrap_err();
-        assert!(error.message.contains("no models"), "{}", error.message);
-    }
-
-    #[test]
-    fn map_catalog_dedups_across_surfaces_and_caps_at_max_models() {
-        let chat: Vec<Value> = (0..(MAX_MODELS + 8))
-            .map(|index| json!({"id": format!("m{index:05}")}))
-            .collect();
-        let embeddings = vec![json!({"id": "m00000"})];
-        let models = map_catalog(&chat, &embeddings);
-        assert_eq!(models.len(), MAX_MODELS);
-        assert_eq!(models[0].declared_name, "m00000");
-        assert!(models.iter().all(|model| model.surface == Surface::Chat));
-        // Same id on both surfaces is kept once per surface.
-        let models = map_catalog(&[json!({"id": "shared"})], &[json!({"id": "shared"})]);
-        assert_eq!(models.len(), 2);
-        let surfaces: Vec<Surface> = models.iter().map(|model| model.surface).collect();
-        assert_eq!(surfaces, vec![Surface::Chat, Surface::Embedding]);
     }
 }

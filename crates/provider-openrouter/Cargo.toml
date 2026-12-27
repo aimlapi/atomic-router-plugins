@@ -12,13 +12,15 @@ crate-type = ["cdylib"]
 
 [dependencies]
 atomic-router-provider-sdk = { path = "../../sdk" }
+base64 = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [package.metadata.atomic-router]
 display_name = "OpenRouter"
-description = "Chat and embedding models via OpenRouter with live pricing."
+description = "Chat, embedding, decision, realtime, audio, image, video and 3D models, rerank and server tools via OpenRouter with live pricing."
 category = "llm"
-tags = ["chat", "embedding"]
+tags = ["chat", "embedding", "realtime", "decision", "audio", "image", "video", "tools"]
 homepage = "https://openrouter.ai"
 author = "aimlapi"
 
