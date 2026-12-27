@@ -21,10 +21,15 @@ use crate::{
     http_fetch, parse_json_body, percent_encode, price_rules, provider_error, truncate,
 };
 
-/// Poll budget stays inside the host `tool_run_ms` deadline (60 s default).
-const TOOL_POLL_BUDGET_MS: u64 = 55_000;
-const POLL_START_MS: u64 = 1_000;
-const POLL_MAX_MS: u64 = 2_000;
+/// Default poll window for tool entries: inside the host `tool_run_ms` deadline (60 s).
+pub(crate) const TOOL_POLL_BUDGET_MS: u64 = 55_000;
+/// Default poll window for media entries (D295/D306): inside the 300 s media `timeout_ms`.
+pub(crate) const MEDIA_POLL_BUDGET_MS: u64 = 290_000;
+/// Maximum `wait_ms` accepted on pinned entries (D295).
+pub(crate) const MAX_PINNED_WAIT_MS: u64 = 290_000;
+/// Poll backoff 2 s → 10 s (×1.5, capped 10 s; D295 common rules).
+const POLL_START_MS: u64 = 2_000;
+const POLL_MAX_MS: u64 = 10_000;
 const MAX_DISCOVER_LIMIT: i64 = 200;
 const MAX_CATALOG_LIMIT: i64 = 200;
 
@@ -69,19 +74,19 @@ const ENTRY_SPECS: &[EntrySpec] = &[
     },
     EntrySpec {
         name: "monid_inspect",
-        description: "Get one Monid endpoint's input schema, price, notes and health (POST /v1/inspect; free). Call it before monid_run so the input matches the schema.",
+        description: "Get one Monid endpoint's input schema, price, notes and health (POST /v1/inspect; free). Pinned catalog entries already carry their schemas; call monid_inspect for the generic monid_run loop or an entry tagged schema_unavailable.",
         tags: &["monid", "discovery", "tools"],
         input_schema: INSPECT_INPUT,
     },
     EntrySpec {
         name: "monid_run",
-        description: "Run a Monid endpoint (POST /v1/run). Sends provider, endpoint and the composite input from monid_inspect, with maxCost from max_cost_usd. A synchronous run returns COMPLETED with output inline; a BLOCKED run is an error (402 blocked). A 202 run is polled until terminal within wait_ms; if still pending returns the run's {runId, status} — call monid_run_get later. Reports measures.usd from the run's cost.",
+        description: "Run any Monid endpoint by provider + endpoint (POST /v1/run), the generic fallback to the pinned monid_<provider>_<endpoint> entries. Sends the composite input from monid_inspect, with maxCost from max_cost_usd. A synchronous run returns COMPLETED with output inline; a BLOCKED run is an error (402 blocked). A 202 run is polled until terminal within wait_ms (default and max 55000; pinned entries allow up to 290000); if still pending returns the run's {runId, status} — call monid_run_get later. Reports measures.usd from the run's cost.",
         tags: &["monid", "run", "tools"],
         input_schema: RUN_INPUT,
     },
     EntrySpec {
         name: "monid_run_get",
-        description: "Get a Monid run by id (GET /v1/runs/{runId}), including output and cost when terminal. Poll an async run started by monid_run; use output=slice with output_offset for large outputs. Free read: measures.calls = 1, no measures.usd (the run's cost is in the returned JSON).",
+        description: "Get a Monid run by id (GET /v1/runs/{runId}), including output and cost when terminal. Poll an async run started by monid_run or a pinned entry; use output=slice with output_offset for large outputs or output=link for a download link. Pending reads report measures.calls = 1 with no usd; the first read that observes a terminal run reports its actual cost as measures.usd.",
         tags: &["monid", "run", "tools"],
         input_schema: RUN_GET_INPUT,
     },
@@ -151,7 +156,7 @@ struct Outcome {
 }
 
 #[derive(Debug)]
-enum RunReply {
+pub(crate) enum RunReply {
     Terminal(Value),
     Pending(Value),
 }
@@ -170,7 +175,17 @@ pub(super) async fn opaque(
         "monid_inspect" => {
             simple_response(&http_fetch(inspect_request(base_url, api_key, &args)?)?)?
         }
-        "monid_run" => monid_run(&args, api_key, base_url, defaults).await?,
+        "monid_run" => {
+            monid_run(
+                &args,
+                api_key,
+                base_url,
+                defaults,
+                TOOL_POLL_BUDGET_MS,
+                TOOL_POLL_BUDGET_MS,
+            )
+            .await?
+        }
         "monid_run_get" => {
             let response = http_fetch(run_get_request(base_url, api_key, &args)?)?;
             read_outcome(parse_run_or_error(&response)?)
@@ -182,17 +197,28 @@ pub(super) async fn opaque(
         }
         "monid_whoami" => simple_response(&http_fetch(whoami_request(base_url, api_key))?)?,
         other if other.starts_with("monid_") => {
-            let Some((provider, endpoint)) = crate::catalog::endpoint_for_entry(other) else {
+            let Some(runtime) = crate::catalog::entry_runtime(other) else {
                 return Err(provider_error(
                     400,
                     "invalid_request",
                     format!("unknown opaque entry `{other}`"),
                 ));
             };
-            let mut run_args = args.clone();
-            run_args.insert("provider".to_string(), json!(provider));
-            run_args.insert("endpoint".to_string(), json!(endpoint));
-            monid_run(&run_args, api_key, base_url, defaults).await?
+            let run_args = pinned_run_args(&args, &runtime)?;
+            let default_wait = if runtime.media {
+                MEDIA_POLL_BUDGET_MS
+            } else {
+                TOOL_POLL_BUDGET_MS
+            };
+            monid_run(
+                &run_args,
+                api_key,
+                base_url,
+                defaults,
+                default_wait,
+                MAX_PINNED_WAIT_MS,
+            )
+            .await?
         }
         other => {
             return Err(provider_error(
@@ -416,11 +442,11 @@ fn valid_discover_tag(tag: &str) -> bool {
     matches!(tag, "free" | "promotion" | "no-markup")
 }
 
-fn api_base(base_url: &str) -> &str {
+pub(crate) fn api_base(base_url: &str) -> &str {
     base_url.trim_end_matches('/')
 }
 
-fn json_post_request(
+pub(crate) fn json_post_request(
     url: String,
     api_key: &str,
     body: &Value,
@@ -435,7 +461,7 @@ fn json_post_request(
     })
 }
 
-fn get_request(url: String, api_key: &str) -> host_api::HttpRequest {
+pub(crate) fn get_request(url: String, api_key: &str) -> host_api::HttpRequest {
     host_api::HttpRequest {
         method: "GET".to_string(),
         url,
@@ -599,17 +625,117 @@ pub(crate) fn build_run_body(
     Ok(Value::Object(body))
 }
 
-pub(crate) fn run_wait_ms(args: &Map<String, Value>) -> Result<u64, ProviderError> {
-    let wait = optional_integer(
-        args,
-        "wait_ms",
-        "monid_run",
-        0,
-        Some(TOOL_POLL_BUDGET_MS as i64),
-    )?;
-    Ok(wait
-        .map(|value| value as u64)
-        .unwrap_or(TOOL_POLL_BUDGET_MS))
+pub(crate) fn run_wait_ms(
+    args: &Map<String, Value>,
+    default_ms: u64,
+    max_ms: u64,
+) -> Result<u64, ProviderError> {
+    let wait = optional_integer(args, "wait_ms", "monid_run", 0, Some(max_ms as i64))?;
+    Ok(wait.map(|value| value as u64).unwrap_or(default_ms))
+}
+
+/// Splits a pinned entry's arguments (flattened single-location fields or the composite
+/// `body`/`queryParams`/`pathParams`, plus controls `max_cost_usd`/`tag`/`wait_ms`) into
+/// the `monid_run` arguments with `provider`/`endpoint` pinned from the snapshot (D293,
+/// D296).
+fn pinned_run_args(
+    args: &Map<String, Value>,
+    runtime: &crate::catalog::EndpointRuntime,
+) -> Result<Map<String, Value>, ProviderError> {
+    const CONTROLS: [&str; 3] = ["max_cost_usd", "tag", "wait_ms"];
+    use crate::schema::Shape;
+    let mut out = Map::new();
+    out.insert("provider".to_string(), json!(runtime.provider));
+    out.insert("endpoint".to_string(), json!(runtime.endpoint));
+    for control in CONTROLS {
+        if let Some(value) = args.get(control)
+            && !value.is_null()
+        {
+            out.insert(control.to_string(), value.clone());
+        }
+    }
+    let rest: Vec<(String, Value)> = args
+        .iter()
+        .filter(|(key, value)| !CONTROLS.contains(&key.as_str()) && !value.is_null())
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    let unknown = |key: &str, shape: Shape| {
+        provider_error(
+            400,
+            "invalid_request",
+            match shape {
+                Shape::Multi => format!(
+                    "arguments must be body, queryParams or pathParams (plus max_cost_usd, tag, wait_ms); unknown `{key}`"
+                ),
+                Shape::Generic => format!(
+                    "arguments must be input (plus max_cost_usd, tag, wait_ms); unknown `{key}`"
+                ),
+                _ => format!("unknown argument `{key}` for this endpoint"),
+            },
+        )
+    };
+    let mut input: Option<Value> = None;
+    match runtime.shape {
+        Shape::Generic => {
+            for (key, value) in &rest {
+                if key.as_str() != "input" {
+                    return Err(unknown(key, runtime.shape));
+                }
+                if !value.is_object() {
+                    return Err(provider_error(
+                        400,
+                        "invalid_request",
+                        "argument `input` must be a JSON object",
+                    ));
+                }
+                input = Some(value.clone());
+            }
+        }
+        Shape::Empty => {
+            if let Some((key, _)) = rest.first() {
+                return Err(unknown(key, runtime.shape));
+            }
+        }
+        Shape::SingleBody | Shape::SingleQuery | Shape::SinglePath => {
+            let location = match runtime.shape {
+                Shape::SingleBody => "body",
+                Shape::SingleQuery => "queryParams",
+                _ => "pathParams",
+            };
+            if !rest.is_empty() {
+                let mut fields = Map::new();
+                for (key, value) in rest {
+                    fields.insert(key, value);
+                }
+                let mut composite = Map::new();
+                composite.insert(location.to_string(), Value::Object(fields));
+                input = Some(Value::Object(composite));
+            }
+        }
+        Shape::Multi => {
+            let mut composite = Map::new();
+            for (key, value) in rest {
+                if !matches!(key.as_str(), "body" | "queryParams" | "pathParams") {
+                    return Err(unknown(&key, runtime.shape));
+                }
+                if !value.is_object() {
+                    return Err(provider_error(
+                        400,
+                        "invalid_request",
+                        format!("argument `{key}` must be a JSON object"),
+                    ));
+                }
+                composite.insert(key, value);
+            }
+            if !composite.is_empty() {
+                input = Some(Value::Object(composite));
+            }
+        }
+    }
+    if let Some(input) = input {
+        out.insert("input".to_string(), input);
+    }
+    Ok(out)
 }
 
 fn build_run_get_url(base_url: &str, args: &Map<String, Value>) -> Result<String, ProviderError> {
@@ -759,7 +885,7 @@ pub(crate) fn whoami_request(base_url: &str, api_key: &str) -> host_api::HttpReq
     get_request(format!("{}/v1/auth/whoami", api_base(base_url)), api_key)
 }
 
-fn run_poll_url(base_url: &str, run_id: &str) -> String {
+pub(crate) fn run_poll_url(base_url: &str, run_id: &str) -> String {
     format!("{}/v1/runs/{}", api_base(base_url), percent_encode(run_id))
 }
 
@@ -850,7 +976,9 @@ fn simple_response(response: &host_api::HttpResponse) -> Result<Outcome, Provide
 /// synchronous run's HTTP status mirrors the provider's own status, so a completed run can
 /// arrive with 4xx/5xx); Monid error envelopes `{code, message, errorCode}` map to
 /// `provider-error`.
-fn parse_run_or_error(response: &host_api::HttpResponse) -> Result<Value, ProviderError> {
+pub(crate) fn parse_run_or_error(
+    response: &host_api::HttpResponse,
+) -> Result<Value, ProviderError> {
     let parsed = match serde_json::from_slice::<Value>(&response.body) {
         Ok(value) => Some(value),
         Err(_) if (200..300).contains(&response.status) => {
@@ -882,7 +1010,9 @@ fn parse_run_or_error(response: &host_api::HttpResponse) -> Result<Value, Provid
 
 /// A poll response (`GET /v1/runs/{runId}`): a run body wins over error-shaped fields
 /// (same order as `parse_run_or_error`); an error envelope maps to `provider-error`.
-fn parse_poll_response(response: &host_api::HttpResponse) -> Result<Value, ProviderError> {
+pub(crate) fn parse_poll_response(
+    response: &host_api::HttpResponse,
+) -> Result<Value, ProviderError> {
     if !(200..=299).contains(&response.status) {
         return Err(upstream_http_error(response.status, &response.body));
     }
@@ -900,7 +1030,7 @@ fn parse_poll_response(response: &host_api::HttpResponse) -> Result<Value, Provi
     ))
 }
 
-fn blocked_error(value: &Value) -> ProviderError {
+pub(crate) fn blocked_error(value: &Value) -> ProviderError {
     let reason = value
         .get("reason")
         .and_then(Value::as_str)
@@ -914,7 +1044,7 @@ fn blocked_error(value: &Value) -> ProviderError {
     )
 }
 
-fn classify_run_value(value: &Value) -> Result<RunReply, ProviderError> {
+pub(crate) fn classify_run_value(value: &Value) -> Result<RunReply, ProviderError> {
     match value.get("status").and_then(Value::as_str) {
         Some("READY" | "RUNNING" | "STOPPING") => Ok(RunReply::Pending(value.clone())),
         Some("BLOCKED") => Err(blocked_error(value)),
@@ -973,7 +1103,7 @@ pub(crate) fn run_cost_usd(value: &Value) -> Option<f64> {
     None
 }
 
-fn run_is_error(value: &Value) -> bool {
+pub(crate) fn run_is_error(value: &Value) -> bool {
     match value.get("status").and_then(Value::as_str) {
         Some("COMPLETED") => value
             .pointer("/providerResponse/httpStatus")
@@ -984,7 +1114,37 @@ fn run_is_error(value: &Value) -> bool {
     }
 }
 
-fn run_outcome(value: Value) -> Outcome {
+/// Normalises Monid media artifacts: `{download_link, content_type, …}` becomes
+/// `{url, content_type, …}` recursively so the host's `media_output` extractor picks the
+/// URL up (D295/D306); the rest of the run JSON stays intact.
+fn normalize_artifacts(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            if let Some(link) = object
+                .get("download_link")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            {
+                object.remove("download_link");
+                object
+                    .entry("url".to_string())
+                    .or_insert(Value::String(link));
+            }
+            for child in object.values_mut() {
+                normalize_artifacts(child);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                normalize_artifacts(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn run_outcome(mut value: Value) -> Outcome {
+    normalize_artifacts(&mut value);
     let usd = run_cost_usd(&value);
     let is_error = run_is_error(&value);
     Outcome {
@@ -994,15 +1154,22 @@ fn run_outcome(value: Value) -> Outcome {
     }
 }
 
-/// A free read of an existing run (`monid_run_get`, the aimlapi `video_get` pattern, D122):
-/// reports `measures.calls = 1` only — the run's cost is in the returned JSON and is
-/// reported once by `monid_run`, not re-reported on every read.
-fn read_outcome(value: Value) -> Outcome {
+/// A read of an existing run (`monid_run_get`): pending runs report `measures.calls = 1`
+/// only; the call that first observes a terminal run reports its `measures.usd` from
+/// `run.cost`/`billing.reportedCost` (D306) — a run returned pending by `monid_run`
+/// therefore reports its USD exactly once, on `monid_run_get`.
+fn read_outcome(mut value: Value) -> Outcome {
+    normalize_artifacts(&mut value);
     let is_error = run_is_error(&value);
+    let terminal = matches!(
+        value.get("status").and_then(Value::as_str),
+        Some("COMPLETED" | "FAILED" | "STOPPED" | "TIMED_OUT")
+    );
+    let usd = if terminal { run_cost_usd(&value) } else { None };
     Outcome {
         content: vec![text_block(&value)],
         is_error,
-        usd: None,
+        usd,
     }
 }
 
@@ -1014,11 +1181,11 @@ fn pending_outcome(value: Value) -> Outcome {
     }
 }
 
-fn next_delay(delay: u64, cap: u64) -> u64 {
+pub(crate) fn next_delay(delay: u64, cap: u64) -> u64 {
     (delay.saturating_mul(3) / 2).min(cap)
 }
 
-async fn sleep_ms(ms: u64) {
+pub(crate) async fn sleep_ms(ms: u64) {
     atomic_router_provider_sdk::wasi::clocks::monotonic_clock::wait_for(
         ms.saturating_mul(1_000_000),
     )
@@ -1030,8 +1197,10 @@ async fn monid_run(
     api_key: &str,
     base_url: &str,
     defaults: &RunDefaults,
+    default_wait_ms: u64,
+    max_wait_ms: u64,
 ) -> Result<Outcome, ProviderError> {
-    let wait_ms = run_wait_ms(args)?;
+    let wait_ms = run_wait_ms(args, default_wait_ms, max_wait_ms)?;
     // The poll budget covers the POST too: the host `tool_run_ms` deadline starts at invoke
     // entry, so the clock starts before `/v1/run` is sent (aimlapi `tools_run` pattern).
     let started = host_api::now_ms();
@@ -1554,31 +1723,55 @@ mod tests {
 
     #[test]
     fn wait_ms_is_bounded() {
-        assert_eq!(run_wait_ms(&args(json!({}))).expect("default"), 55_000);
-        assert_eq!(run_wait_ms(&args(json!({"wait_ms": 0}))).expect("zero"), 0);
         assert_eq!(
-            run_wait_ms(&args(json!({"wait_ms": 1500}))).expect("value"),
-            1500
-        );
-        assert_eq!(
-            run_wait_ms(&args(json!({"wait_ms": 55_000}))).expect("max"),
+            run_wait_ms(&args(json!({})), 55_000, 55_000).expect("default"),
             55_000
         );
         assert_eq!(
-            run_wait_ms(&args(json!({"wait_ms": 55_001})))
-                .expect_err("too large")
-                .code,
-            "invalid_request"
+            run_wait_ms(&args(json!({})), 290_000, MAX_PINNED_WAIT_MS).expect("media default"),
+            MEDIA_POLL_BUDGET_MS
         );
         assert_eq!(
-            run_wait_ms(&args(json!({"wait_ms": -1})))
+            run_wait_ms(&args(json!({"wait_ms": 0})), 55_000, 55_000).expect("zero"),
+            0
+        );
+        assert_eq!(
+            run_wait_ms(&args(json!({"wait_ms": 1500})), 55_000, 55_000).expect("value"),
+            1500
+        );
+        assert_eq!(
+            run_wait_ms(&args(json!({"wait_ms": 55_000})), 55_000, 55_000).expect("max"),
+            55_000
+        );
+        assert_eq!(
+            run_wait_ms(
+                &args(json!({"wait_ms": 290_000})),
+                55_000,
+                MAX_PINNED_WAIT_MS
+            )
+            .expect("media max"),
+            290_000
+        );
+        let error = run_wait_ms(&args(json!({"wait_ms": 55_001})), 55_000, 55_000)
+            .expect_err("over tool max");
+        assert_eq!(error.code, "invalid_request");
+        assert!(error.message.contains("55000"), "{}", error.message);
+        let error = run_wait_ms(
+            &args(json!({"wait_ms": 290_001})),
+            55_000,
+            MAX_PINNED_WAIT_MS,
+        )
+        .expect_err("over pinned max");
+        assert!(error.message.contains("290000"), "{}", error.message);
+        assert_eq!(
+            run_wait_ms(&args(json!({"wait_ms": -1})), 55_000, 55_000)
                 .expect_err("negative")
                 .code,
             "invalid_request"
         );
         assert_eq!(
-            run_wait_ms(&args(json!({"wait_ms": 1.5})))
-                .expect_err("fraction")
+            run_wait_ms(&args(json!({"wait_ms": 1.5})), 55_000, 55_000)
+                .expect_err("fractional")
                 .code,
             "invalid_request"
         );
@@ -1916,7 +2109,17 @@ mod tests {
     }
 
     #[test]
-    fn run_get_read_does_not_rereport_the_run_cost() {
+    fn run_get_reports_terminal_usd_exactly_once() {
+        // Pending read: no usd.
+        let pending = read_outcome(json!({
+            "runId": "r1",
+            "status": "RUNNING",
+            "cost": {"value": 0.0, "currency": "USD"}
+        }));
+        assert!(!pending.is_error);
+        assert_eq!(pending.usd, None);
+
+        // Terminal read: usd from cost/billing (reported once, on this read).
         let run = json!({
             "runId": "r1",
             "status": "COMPLETED",
@@ -1927,21 +2130,36 @@ mod tests {
         });
         let read = read_outcome(run.clone());
         assert!(!read.is_error);
-        assert_eq!(read.usd, None);
+        assert_eq!(read.usd, Some(0.00015));
         let out = envelope(&read);
         assert_eq!(out["usage"]["measures"]["calls"], 1);
-        assert!(out["usage"]["measures"].get("usd").is_none());
+        assert_eq!(out["usage"]["measures"]["usd"], json!(0.00015));
         let text: Value =
             serde_json::from_str(out["content"][0]["text"].as_str().expect("text")).expect("JSON");
         assert_eq!(text["cost"]["value"], 0.00015);
 
-        // The run entry itself reports the cost once.
+        // The run entry itself reports the cost too (a terminal monid_run response).
         let charged = run_outcome(run);
         assert_eq!(charged.usd, Some(0.00015));
+
+        // A pending monid_run response carries no usd, so a pending -> terminal run_get
+        // chain reports the terminal cost exactly once.
+        let pending_run = pending_outcome(json!({"runId": "r3", "status": "ACCEPTED"}));
+        assert_eq!(pending_run.usd, None);
+        let terminal = read_outcome(json!({
+            "runId": "r3",
+            "status": "COMPLETED",
+            "cost": {"value": 0.0004, "currency": "USD"}
+        }));
+        assert_eq!(terminal.usd, Some(0.0004));
 
         let failed = read_outcome(json!({"runId": "r2", "status": "FAILED"}));
         assert!(failed.is_error);
         assert_eq!(failed.usd, None);
+        let free_failed = read_outcome(json!({
+            "runId": "r4", "status": "FAILED", "cost": {"value": 0.0, "currency": "USD"}
+        }));
+        assert_eq!(free_failed.usd, Some(0.0));
     }
 
     #[test]
@@ -2348,13 +2566,179 @@ mod tests {
 
     #[test]
     fn backoff_and_poll_budget_constants() {
-        assert_eq!(next_delay(1000, 2000), 1500);
-        assert_eq!(next_delay(1500, 2000), 2000);
-        assert_eq!(next_delay(2000, 2000), 2000);
+        assert_eq!(POLL_START_MS, 2_000);
+        assert_eq!(POLL_MAX_MS, 10_000);
+        assert_eq!(next_delay(2000, 10_000), 3000);
+        assert_eq!(next_delay(6000, 10_000), 9000);
+        assert_eq!(next_delay(9000, 10_000), 10_000);
         assert_eq!(TOOL_POLL_BUDGET_MS, 55_000);
+        assert_eq!(MEDIA_POLL_BUDGET_MS, 290_000);
+        assert_eq!(MAX_PINNED_WAIT_MS, 290_000);
         assert_eq!(
             run_poll_url("https://api.monid.ai/", "a/b"),
             "https://api.monid.ai/v1/runs/a%2Fb"
         );
+    }
+
+    fn runtime(shape: crate::schema::Shape, media: bool) -> crate::catalog::EndpointRuntime {
+        crate::catalog::EndpointRuntime {
+            provider: "p".to_string(),
+            endpoint: "/e".to_string(),
+            media,
+            shape,
+        }
+    }
+
+    #[test]
+    fn pinned_arguments_map_into_the_monid_input_composite() {
+        use crate::schema::Shape;
+        // Single body location: endpoint fields are top-level, controls are stripped.
+        let out = pinned_run_args(
+            &args(
+                json!({"query": "x", "limit": 2, "max_cost_usd": 0.02, "tag": "t", "wait_ms": 0}),
+            ),
+            &runtime(Shape::SingleBody, false),
+        )
+        .expect("single body");
+        assert_eq!(out["provider"], "p");
+        assert_eq!(out["endpoint"], "/e");
+        assert_eq!(out["input"], json!({"body": {"query": "x", "limit": 2}}));
+        assert_eq!(out["max_cost_usd"], 0.02);
+        assert_eq!(out["tag"], "t");
+        assert_eq!(out["wait_ms"], 0);
+
+        let out = pinned_run_args(
+            &args(json!({"id": "42"})),
+            &runtime(Shape::SinglePath, true),
+        )
+        .expect("single path");
+        assert_eq!(out["input"], json!({"pathParams": {"id": "42"}}));
+
+        let out = pinned_run_args(
+            &args(json!({"q": "a"})),
+            &runtime(Shape::SingleQuery, false),
+        )
+        .expect("single query");
+        assert_eq!(out["input"], json!({"queryParams": {"q": "a"}}));
+
+        let out = pinned_run_args(&args(json!({})), &runtime(Shape::SingleBody, false))
+            .expect("no endpoint args");
+        assert!(out.get("input").is_none());
+
+        // Multi-location composite.
+        let out = pinned_run_args(
+            &args(json!({"body": {"a": 1}, "queryParams": {"p": 2}})),
+            &runtime(Shape::Multi, false),
+        )
+        .expect("multi");
+        assert_eq!(
+            out["input"],
+            json!({"body": {"a": 1}, "queryParams": {"p": 2}})
+        );
+        let error = pinned_run_args(&args(json!({"a": 1})), &runtime(Shape::Multi, false))
+            .expect_err("multi unknown");
+        assert_eq!(error.code, "invalid_request");
+        let error = pinned_run_args(
+            &args(json!({"body": "not object"})),
+            &runtime(Shape::Multi, false),
+        )
+        .expect_err("multi body type");
+        assert_eq!(error.code, "invalid_request");
+
+        // Generic fallback schema takes the composite `input` argument.
+        let out = pinned_run_args(
+            &args(json!({"input": {"body": {"q": 1}}})),
+            &runtime(Shape::Generic, true),
+        )
+        .expect("generic");
+        assert_eq!(out["input"], json!({"body": {"q": 1}}));
+        assert_eq!(
+            pinned_run_args(&args(json!({"q": 1})), &runtime(Shape::Generic, true))
+                .expect_err("generic unknown")
+                .code,
+            "invalid_request"
+        );
+
+        // Empty input endpoints accept only controls.
+        let out = pinned_run_args(&args(json!({"wait_ms": 5})), &runtime(Shape::Empty, false))
+            .expect("empty");
+        assert_eq!(out["wait_ms"], 5);
+        assert!(out.get("input").is_none());
+        assert_eq!(
+            pinned_run_args(&args(json!({"q": 1})), &runtime(Shape::Empty, false))
+                .expect_err("empty unknown")
+                .code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
+    fn media_artifacts_normalize_download_link_to_url() {
+        let outcome = run_outcome(json!({
+            "runId": "r1",
+            "status": "COMPLETED",
+            "providerResponse": {"httpStatus": 200},
+            "cost": {"value": 0.004, "currency": "USD"},
+            "output": {
+                "video": {"download_link": "https://cdn.monid.ai/v.mp4", "content_type": "video/mp4", "link_expires_at": "2026-12-28T00:00:00Z"},
+                "images": [{"download_link": "https://cdn.monid.ai/i.png", "content_type": "image/png"}],
+                "audio_base64": "AAAA"
+            }
+        }));
+        let out = envelope(&outcome);
+        assert_eq!(out["usage"]["measures"]["usd"], json!(0.004));
+        let text = out["content"][0]["text"].as_str().expect("text");
+        assert!(!text.contains("download_link"), "{text}");
+        let value: Value = serde_json::from_str(text).expect("json");
+        assert_eq!(
+            value["output"]["video"]["url"],
+            "https://cdn.monid.ai/v.mp4"
+        );
+        assert_eq!(value["output"]["video"]["content_type"], "video/mp4");
+        assert_eq!(
+            value["output"]["video"]["link_expires_at"],
+            "2026-12-28T00:00:00Z"
+        );
+        assert_eq!(
+            value["output"]["images"][0]["url"],
+            "https://cdn.monid.ai/i.png"
+        );
+        assert_eq!(value["output"]["images"][0]["content_type"], "image/png");
+        assert_eq!(value["output"]["audio_base64"], "AAAA");
+    }
+
+    #[test]
+    fn pending_run_then_terminal_run_get_reports_usd_once() {
+        let accepted = parse_run_or_error(&http_response(
+            202,
+            json!({"runId": "01MAV", "status": "READY", "providerResponse": {"httpStatus": 200}}),
+        ))
+        .expect("accepted");
+        let reply = classify_run_value(&accepted).expect("classify");
+        assert!(matches!(reply, RunReply::Pending(_)));
+        let pending = pending_outcome(accepted);
+        assert_eq!(pending.usd, None);
+        assert!(!pending.is_error);
+
+        // Still running on run_get: no usd yet.
+        let running = read_outcome(json!({
+            "runId": "01MAV", "status": "RUNNING", "cost": {"value": 0.0, "currency": "USD"}
+        }));
+        assert_eq!(running.usd, None);
+
+        // Terminal on run_get: usd from cost (or billing reportedCost).
+        let terminal = read_outcome(json!({
+            "runId": "01MAV",
+            "status": "COMPLETED",
+            "providerResponse": {"httpStatus": 200},
+            "output": {"video": {"download_link": "https://cdn.monid.ai/v.mp4", "content_type": "video/mp4"}},
+            "billing": {"reportedCost": {"currency": "USD", "value": 4200, "unit": "MICRO_DOLLAR"}}
+        }));
+        assert_eq!(terminal.usd, Some(0.0042));
+        let out = envelope(&terminal);
+        assert_eq!(out["usage"]["measures"]["usd"], json!(0.0042));
+        let text: Value =
+            serde_json::from_str(out["content"][0]["text"].as_str().expect("text")).expect("json");
+        assert_eq!(text["output"]["video"]["url"], "https://cdn.monid.ai/v.mp4");
     }
 }

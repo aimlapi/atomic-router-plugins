@@ -1,18 +1,22 @@
-//! Monid provider module (`monid`) for atomic-router (D127).
+//! Monid provider module (`monid`) for atomic-router (D127, D159, D306).
 //!
-//! A tool gateway ("OpenRouter for agent tools"): eight opaque `tool` entries over
+//! A tool gateway ("OpenRouter for agent tools"): eight static opaque `tool` entries over
 //! `https://api.monid.ai` — `monid_discover`, `monid_inspect`, `monid_run`, `monid_run_get`,
 //! `monid_run_stop`, `monid_balance`, `monid_catalog`, `monid_whoami` — plus a bundled
-//! `monid` skill. No chat/embedding/decision surfaces. `describe()` returns the static 8
-//! entries plus the last `/data/catalog.json` snapshot written by `sync()` (D147): the
-//! 5,202-endpoint `GET /public/v1/endpoints` catalog as `monid_<provider>_<endpoint slug>`
-//! tool entries over the generic `monid_run` composite input.
-//! Prices are the aimlapi opaque pattern (`calls` 0 + `usd` 1.0 per 1.0 → `sort_price` 0);
-//! the module reports the run's cost as `measures.usd`. Every call is
-//! `atomic-router.opaque.request/v1` → `atomic-router.opaque.response/v1`.
+//! `monid` skill. `describe()` returns those 8 entries plus the v2 `/data/catalog.json`
+//! snapshot written by `sync()`: the 5,292 pinned `monid_<provider>_<endpoint slug>`
+//! `tool`/`media` entries with their own inspect schemas and listed prices, and the 9
+//! `embedding` model rows (D290, D291, D292, D306). A v1/malformed/missing snapshot falls
+//! back to the 8 static entries with no network.
+//!
+//! Tool/media calls are `atomic-router.opaque.request/v1` → `atomic-router.opaque.response/v1`
+//! and report `measures.calls = 1` plus the run's actual `measures.usd`; embedding calls use
+//! the `atomic-router.embedding.request/v1` / `atomic-router.embedding.response/v1` envelopes.
 
 mod catalog;
+mod embedding;
 mod opaque;
+mod schema;
 
 use atomic_router_provider_sdk::atomic_router::provider::host_api;
 use atomic_router_provider_sdk::atomic_router::provider::types::*;
@@ -69,13 +73,13 @@ fn skill() -> Skill {
     }
 }
 
-fn merged_entries() -> Vec<Entry> {
+fn merged_entries(snapshot_entries: Vec<Entry>) -> Vec<Entry> {
     let mut entries = opaque::entries();
     let mut seen: std::collections::BTreeSet<String> = entries
         .iter()
         .map(|entry| entry.manifest.name.clone())
         .collect();
-    for entry in catalog::snapshot_entries() {
+    for entry in snapshot_entries {
         if seen.insert(entry.manifest.name.clone()) {
             entries.push(entry);
         }
@@ -84,10 +88,11 @@ fn merged_entries() -> Vec<Entry> {
 }
 
 fn descriptor() -> Descriptor {
+    let (models, snapshot_entries) = catalog::snapshot_parts();
     Descriptor {
         contract: CONTRACT.to_string(),
-        models: vec![],
-        entries: merged_entries(),
+        models,
+        entries: merged_entries(snapshot_entries),
         skills: vec![skill()],
         settings: vec![
             setting(
@@ -405,12 +410,12 @@ impl atomic_router_provider_sdk::exports::atomic_router::provider::provider::Gue
 
     async fn invoke(call: Invocation) -> Result<CallResult, ProviderError> {
         match call.surface {
-            Surface::Tool => {}
+            Surface::Tool | Surface::Embedding => {}
             _ => {
                 return Err(provider_error(
                     400,
                     "unsupported_surface",
-                    "monid supports tool entries only",
+                    "monid supports tool entries and embedding models only",
                 ));
             }
         }
@@ -424,7 +429,10 @@ impl atomic_router_provider_sdk::exports::atomic_router::provider::provider::Gue
             max_cost_usd: invoke_max_cost()?,
             tag: invoke_tag()?,
         };
-        opaque::opaque(&call, &api_key, &base_url, &defaults).await
+        match call.surface {
+            Surface::Embedding => embedding::embedding(&call, &api_key, &base_url, &defaults).await,
+            _ => opaque::opaque(&call, &api_key, &base_url, &defaults).await,
+        }
     }
 }
 
@@ -529,6 +537,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn merged_entries_keeps_static_entries_first_and_dedupes() {
+        let snapshot_entry = Entry {
+            kind: EntryKind::Tool,
+            manifest: Manifest {
+                name: "monid_run".to_string(),
+                description: "snapshot duplicate".to_string(),
+                input_schema: "{}".to_string(),
+                output_schema: None,
+                tags: vec!["monid".to_string()],
+                price: price_rules(&[("calls", 0.0, 1.0)]),
+                timeout_ms: None,
+            },
+        };
+        let merged = merged_entries(vec![snapshot_entry]);
+        assert_eq!(merged.len(), 8);
+        let run = merged
+            .iter()
+            .find(|entry| entry.manifest.name == "monid_run")
+            .expect("monid_run");
+        assert_eq!(run.kind, EntryKind::Tool);
+        assert_ne!(run.manifest.description, "snapshot duplicate");
     }
 
     #[test]
