@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-27T14:44:50Z",
+  "generated_at": "2026-12-27T17:03:28Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -15,7 +15,7 @@
       "id": "atomic_mail_agentic",
       "min_router_version": "0.6.0",
       "name": "Atomic Mail (OAuth)",
-      "sha256": "a7fb6581e516c1b96f8a3d458e55e1d72acd228ef2fbdfa52f18a1ee0d83e486",
+      "sha256": "f3a855ef31150e40ae9899ea0e88c57b6fcebeccec8b3b671de679a742a1d7c2",
       "size_bytes": 440700,
       "tags": [
         "mail",
@@ -35,8 +35,8 @@
       "id": "fal",
       "min_router_version": "0.6.0",
       "name": "fal",
-      "sha256": "f3835c105275c5ca77a639f766b3efda106ae1e7380d64e1d1093398a4c22255",
-      "size_bytes": 549672,
+      "sha256": "67ff5163f3c3b5058e3da45eb1ab64d8fa712372ebc66190f3cc8a88e338e727",
+      "size_bytes": 602568,
       "tags": [
         "image",
         "video",
@@ -97,8 +97,8 @@
       "id": "jobs",
       "min_router_version": "0.6.0",
       "name": "Jobs",
-      "sha256": "f94897ef25b3fb4fe4f5758e644bb0dfc74bcc9a37a79b889f9e22c2436aff34",
-      "size_bytes": 992279,
+      "sha256": "51269955d6f087ba4157cb6cce4ad208fd411cf59e7550f0ff0a0482d70c949d",
+      "size_bytes": 992407,
       "tags": [
         "jobs",
         "combo"
@@ -116,8 +116,8 @@
       "id": "monid",
       "min_router_version": "0.6.0",
       "name": "Monid",
-      "sha256": "15129c863028154c726919913c788bef22f6532ccb9d7459ed244324319261f4",
-      "size_bytes": 504785,
+      "sha256": "7f6f445f961668fdb8d115f2ccf28853f09cfdfe1976f39ae4026c62018d5a8e",
+      "size_bytes": 766319,
       "tags": [
         "tools",
         "agent"
@@ -130,16 +130,22 @@
       "category": "llm",
       "contract": "0.4.0",
       "dependencies": [],
-      "description": "Chat and embedding models via OpenRouter with live pricing.",
+      "description": "Chat, embedding, decision, realtime, audio, image, video and 3D models, rerank and server tools via OpenRouter with live pricing.",
       "homepage": "https://openrouter.ai",
       "id": "openrouter",
       "min_router_version": "0.6.0",
       "name": "OpenRouter",
-      "sha256": "b6d91325236c6a4a3c4edff01e90c07dd79b5c0d6b8d120ad0bdae2d5a9b3485",
-      "size_bytes": 503891,
+      "sha256": "b5e0993a646f52cb3a2083ec4ddfc03b57086aec95cd06cce7b35e57f42b2faa",
+      "size_bytes": 1171126,
       "tags": [
         "chat",
-        "embedding"
+        "embedding",
+        "realtime",
+        "decision",
+        "audio",
+        "image",
+        "video",
+        "tools"
       ],
       "version": "v0.2.0"
     }

@@ -7,9 +7,9 @@ description: Run a job hunt end to end through the jobs_* tools — interview in
 
 Six `jobs_*` tools compose three plugins through the router: **Hirebase** (live job and
 company data, market insights, resume upload, hiring contacts), **Jev / TypeSafe** (the
-decision model that scores a resume against jobs) and **Atomic Mail** (the email send).
-The plugin stores its own state under `/data`; the `/data` copies are the source of truth
-for the tools:
+decision model that scores a resume against jobs) and **Atomic Mail** (the email send
+through the OAuth-connected `atomic_mail_agentic` plugin). The plugin stores its own state
+under `/data`; the `/data` copies are the source of truth for the tools:
 
 - `/data/profile.json` — the interview profile (`jobs_profile`).
 - `/data/resume.md` — the saved resume (`jobs_create_resume`); `/data/resumes/<job_id>.md`
@@ -185,7 +185,7 @@ plugin:** you conduct the interview, write the prose, and decide what to call.
 - **TypeSafe (Jev):** `jobs_match` sends the resume and the selected job text
   (description, requirements) to `api.typesafe.ai`.
 - **Atomic Mail:** `jobs_send_resume` sends the exact previewed email and attachment
-  through the configured inbox.
+  through the OAuth-connected Atomic Mail account (`atomic_mail_agentic`).
 - The plugin's own `/data` (`profile.json`, `resume.md`, `applications.jsonl`) stays on
   this machine. The jobs plugin writes these PII files mode 0600 inside 0700 directories
   when the host filesystem supports POSIX modes (the host process umask narrows wasm

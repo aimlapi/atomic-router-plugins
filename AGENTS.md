@@ -21,6 +21,17 @@ Workspace for the official atomic-router provider plugins and the registry index
 - `registry.schema.json` — JSON Schema 2020-12 for `registry.json`.
 - `.github/workflows/ci.yml`, `release.yml` — CI and release automation.
 
+## Catalog (v0.2.0)
+
+All plugins use contract `0.4.0` and require atomic-router >= `0.6.0`. Full-catalog sizes
+synced from each provider (snapshot v2, per-entry 16 KiB input-schema cap, 64 MiB descriptor
+cap): `openrouter` 625 models across six surfaces + 133 entries; `fal` 1,497 catalog
+entries (1,435 media, 62 tool) + `fal_schema`/`fal_request_get`; `monid` 5,300 entries
+(5,292 pinned + 8 static) + 9 embedding models. `atomic_mail_agentic` is the only mail
+plugin (OAuth; the API-key `atomic_mail` from v0.1.0 was removed in v0.2.0, D301) and
+`jobs` depends on it. The router's bundled `aimlapi` provider covers 448 models + 1,348
+entries (router repo, `crates/provider-aimlapi`).
+
 ## How to add a plugin
 
 1. Create `crates/provider-<id>/` named `atomic-router-provider-<id>` (use `-` in the

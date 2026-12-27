@@ -3,7 +3,10 @@
 Releases are repo-wide SemVer tags `vX.Y.Z` where `X.Y.Z` equals
 `[workspace.package].version` in `Cargo.toml`. Every plugin entry in `registry.json` gets
 that tag; all seven wasm assets are uploaded to that one GitHub release. Released tags are
-immutable.
+immutable. `v0.2.0` is the full-catalog release: 7 plugins on contract 0.4.0 requiring
+atomic-router >= 0.6.0, with `atomic_mail_agentic` as the only mail plugin (API-key
+`atomic_mail` removed, D301), openrouter 625 models + 133 entries, fal 1,497 catalog
+entries (+ `fal_schema`/`fal_request_get`), monid 5,300 entries + 9 embedding models.
 
 ## Checklist
 
