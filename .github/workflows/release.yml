@@ -211,6 +211,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # Base the update on main's registry.json (not the tag commit's), so the other
+          # plugins' released entries (sha256/size_bytes) are kept as they are on main.
+          git fetch origin main
+          git show origin/main:registry.json > registry.json
           rm -rf release-assets
           mkdir -p release-assets
           gh release download "$TAG" --pattern '*.wasm' --dir release-assets --clobber
@@ -249,6 +253,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
+          # Drop the working-tree registry.json first: checkout refuses to overwrite a
+          # locally modified file that also differs between the tag and main.
+          git checkout -- registry.json
           git checkout -B main origin/main
           cp /tmp/registry.json registry.json
           if git diff --quiet -- registry.json; then
