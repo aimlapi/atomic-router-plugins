@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-28T16:11:18Z",
+  "generated_at": "2026-12-28T16:13:23Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -117,8 +117,8 @@
       "id": "jobs",
       "min_router_version": "0.7.0",
       "name": "Jobs",
-      "sha256": "db8645b203c53d742e60f08ad798a9e04b77d435927a4c247f027e7aed105cd1",
-      "size_bytes": 992413,
+      "sha256": "1cba9e3add1d1cdaf0d11425c4187356b2306352a763a9eebfd0eb2eff9ad474",
+      "size_bytes": 991817,
       "tags": [
         "jobs",
         "combo"
