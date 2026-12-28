@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-28T16:06:58Z",
+  "generated_at": "2026-12-28T16:09:00Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -94,8 +94,8 @@
       "id": "jev",
       "min_router_version": "0.7.0",
       "name": "Jev",
-      "sha256": "529317e8fd0e04588dbc68fd0df25c86d220c542ee24caf04f0b498989f36ab8",
-      "size_bytes": 395460,
+      "sha256": "00af4887a79bfc55f4bf3ef2dad136f6dfb03f1b5ef9400ac0bd6ce31cbe55fd",
+      "size_bytes": 395064,
       "tags": [
         "decision",
         "llm"
