@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-28T16:02:48Z",
+  "generated_at": "2026-12-28T16:05:03Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -136,8 +136,8 @@
       "id": "monid",
       "min_router_version": "0.7.0",
       "name": "Monid",
-      "sha256": "1770f25118b00faa06ea6711391ba16b6a17298b52a6b7e2b0bc07355daaac40",
-      "size_bytes": 756085,
+      "sha256": "1a8cd91e718c4b7d84b069dd735ccb5bba2abb7a71593def9459dece2a19aa6a",
+      "size_bytes": 755587,
       "tags": [
         "tools",
         "agent"
