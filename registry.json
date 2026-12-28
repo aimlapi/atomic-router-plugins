@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-28T16:09:00Z",
+  "generated_at": "2026-12-28T16:11:18Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -15,8 +15,8 @@
       "id": "atomic_mail_agentic",
       "min_router_version": "0.7.0",
       "name": "Atomic Mail (OAuth)",
-      "sha256": "5432478d2ecbb7c05ce061b59e8e596a990155e24abf25fa3ef38175076a376e",
-      "size_bytes": 440756,
+      "sha256": "d5a29482a529e47a5061511de1901ba25d2184b2906d7d300b69635151959b7d",
+      "size_bytes": 440240,
       "tags": [
         "mail",
         "email",
