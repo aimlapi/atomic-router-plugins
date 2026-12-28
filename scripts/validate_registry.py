@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Validate registry.json against registry.schema.json (JSON Schema 2020-12) and the
 cross-entry rules JSON Schema cannot express (unique ids, dependency ids present in the
-index, asset name matches id, every plugin version equals the registry's release tag).
+index, asset name matches id, every plugin version is its own release tag `<id>-v<X.Y.Z>`,
+a legacy plain `vX.Y.Z` is still accepted).
 
 Usage: validate_registry.py [--require-jsonschema] registry.json registry.schema.json
 
@@ -51,14 +52,14 @@ def main(argv: list[str]) -> int:
     problems: list[str] = []
     if len(ids) != len(set(ids)):
         problems.append("duplicate plugin ids")
-    versions = {plugin.get("version") for plugin in plugins}
-    if len(versions) != 1:
-        problems.append(f"plugin versions are not uniform: {sorted(map(str, versions))}")
-    version = next(iter(versions), None)
-    if version is not None and not re.fullmatch(r"v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", str(version)):
-        problems.append(f"bad version {version!r}")
+    version_pattern = re.compile(r"^(?:[a-z0-9][a-z0-9_]{0,31}-)?v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
     for plugin in plugins:
         pid = plugin.get("id")
+        version = str(plugin.get("version"))
+        if not version_pattern.fullmatch(version):
+            problems.append(f"{pid}: bad version {version!r}")
+        elif not version.startswith("v") and not version.startswith(f"{pid}-v"):
+            problems.append(f"{pid}: version {version!r} must be {pid}-vX.Y.Z")
         if plugin.get("asset") != f"atomic_router_provider_{pid}.wasm":
             problems.append(f"{pid}: asset does not match id")
         for dependency in plugin.get("dependencies") or []:
@@ -68,7 +69,7 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"error: {problem}", file=sys.stderr)
         return 1
-    print(f"{registry_path}: valid schema 1 registry ({len(plugins)} plugins, version {version})")
+    print(f"{registry_path}: valid schema 1 registry ({len(plugins)} plugins)")
     return 0
 
 

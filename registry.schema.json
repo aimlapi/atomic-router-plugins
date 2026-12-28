@@ -65,8 +65,8 @@
         },
         "version": {
           "type": "string",
-          "pattern": "^v\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$",
-          "description": "GitHub release tag the asset is published under."
+          "pattern": "^(?:[a-z0-9][a-z0-9_]{0,31}-)?v\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$",
+          "description": "GitHub release tag the asset is published under: `<id>-v<X.Y.Z>` (one release per plugin; a legacy plain `vX.Y.Z` is still accepted)."
         },
         "contract": {
           "type": "string",

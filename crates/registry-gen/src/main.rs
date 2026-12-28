@@ -9,16 +9,25 @@
 //! (`atomic-router-provider-atomic-mail-agentic` → `atomic_mail_agentic`), which is also the asset name
 //! `atomic_router_provider_<id>.wasm` and the router's `short_plugin_name` rule.
 //!
+//! Every plugin entry carries its own release tag `<id>-v<X.Y.Z>`, derived from the
+//! crate's `[package].version` (each provider crate owns its version); a legacy plain
+//! `vX.Y.Z` tag is still accepted by validation.
+//!
 //! Modes:
-//! - `registry-gen --tag vX.Y.Z --wasm-dir DIR --out registry.json` writes the index.
-//! - `registry-gen --tag vX.Y.Z --wasm-dir DIR --out registry.json --check` is the strict
-//!   check: the committed file must match the generated one in every field except
-//!   `generated_at` (including per-plugin `sha256` and `size_bytes`). Use it where the wasm
-//!   bytes are the canonical ones (the release workflow, against the uploaded assets).
-//! - `registry-gen --tag vX.Y.Z --wasm-dir DIR --out registry.json --check-metadata`
-//!   compares platform-independent metadata only: everything except `generated_at` and each
-//!   plugin's `sha256` and `size_bytes`. Use it on a build host whose compiled wasm bytes
-//!   are not expected to equal the released assets (e.g. PR CI).
+//! - `registry-gen --wasm-dir DIR --out registry.json` writes the index (every plugin,
+//!   each at its own `<id>-v<crate version>` tag).
+//! - `registry-gen --plugin ID --wasm-dir DIR --out registry.json` updates just that
+//!   plugin's entry in the existing index (the per-plugin release workflow builds only
+//!   the tagged crate; other entries are kept as-is).
+//! - `registry-gen --tag TAG` (optional) asserts every generated entry's version equals
+//!   TAG — the release workflow passes the pushed tag.
+//! - `... --check` is the strict check: the committed file must match the generated one
+//!   in every field except `generated_at` (including `sha256` and `size_bytes`; with
+//!   `--plugin`, just that entry). Use it where the wasm bytes are the canonical ones
+//!   (the release workflow, against the uploaded asset).
+//! - `... --check-metadata` compares platform-independent metadata only: everything
+//!   except `generated_at` and each plugin's `sha256` and `size_bytes`. Use it on a build
+//!   host whose compiled wasm bytes are not expected to equal the released assets (PR CI).
 //! - `registry-gen --validate registry.json` validates a file against schema 1 rules.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,9 +52,14 @@ const MAX_TAGS: usize = 8;
     about = "Generate, check and validate the atomic-router-plugins registry.json (schema 1)"
 )]
 struct Cli {
-    /// Release tag, e.g. v0.1.0 (every plugin entry gets version = tag)
+    /// Optional release tag assertion: every generated entry's version (`<id>-v<X.Y.Z>`)
+    /// must equal it
     #[arg(long)]
     tag: Option<String>,
+    /// Only generate / update the entry for this plugin id (merges into the existing
+    /// --out registry; used by the per-plugin release workflow)
+    #[arg(long)]
+    plugin: Option<String>,
     /// Directory containing the built atomic_router_provider_<id>.wasm files
     #[arg(long)]
     wasm_dir: Option<PathBuf>,
@@ -90,19 +104,40 @@ fn run() -> Result<()> {
         );
         return Ok(());
     }
-    let tag = cli
-        .tag
-        .as_deref()
-        .context("--tag is required (unless --validate is used)")?;
-    if !is_version_tag(tag) {
-        bail!("--tag must look like vX.Y.Z (got {tag:?})");
-    }
     let wasm_dir = cli.wasm_dir.as_deref().context("--wasm-dir is required")?;
     let out = cli.out.as_deref().context("--out is required")?;
+    if let Some(tag) = cli.tag.as_deref()
+        && !is_version_tag(tag)
+    {
+        bail!("--tag must look like <id>-vX.Y.Z (got {tag:?})");
+    }
 
-    let generated = generate(tag, wasm_dir)?;
-    let plugins = validate_registry(&generated)?;
-    let rendered = render(&generated);
+    let generated = generate(wasm_dir, cli.plugin.as_deref())?;
+    if let Some(tag) = cli.tag.as_deref() {
+        let versions: Vec<String> = generated["plugins"]
+            .as_array()
+            .map(|plugins| {
+                plugins
+                    .iter()
+                    .filter_map(|plugin| plugin["version"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if versions.iter().any(|version| version != tag) {
+            bail!(
+                "--tag {tag:?} does not match the generated version(s) {} — a tag is <id>-v<crate version>",
+                versions.join(", ")
+            );
+        }
+    }
+    // With --plugin the generated fragment is merged into the existing index (if any);
+    // without it the generated registry is the whole index.
+    let output = if cli.plugin.is_some() {
+        merge_plugin(&generated, out)?
+    } else {
+        generated.clone()
+    };
+    let plugins = validate_registry(&output)?;
     if cli.check || cli.check_metadata {
         let mode = if cli.check_metadata {
             "metadata check"
@@ -115,28 +150,111 @@ fn run() -> Result<()> {
             .with_context(|| format!("parse {} as JSON", out.display()))?;
         validate_registry(&existing)
             .with_context(|| format!("{} is not a valid registry", out.display()))?;
-        let up_to_date = if cli.check_metadata {
+        let up_to_date = if let Some(id) = &cli.plugin {
+            match (plugin_by_id(&existing, id), plugin_by_id(&generated, id)) {
+                (Some(existing), Some(generated)) if cli.check_metadata => {
+                    equivalent_plugin_metadata(existing, generated)
+                }
+                (Some(existing), Some(generated)) => existing == generated,
+                _ => false,
+            }
+        } else if cli.check_metadata {
             equivalent_metadata(&existing, &generated)
         } else {
             equivalent_ignoring_generated_at(&existing, &generated)
         };
         if up_to_date {
-            println!(
-                "{} is up to date ({plugins} plugins at {tag})",
-                out.display()
-            );
+            println!("{} is up to date ({plugins} plugins)", out.display());
             return Ok(());
         }
         bail!(
-            "{} is out of date ({mode}) — regenerate it with: registry-gen --tag {tag} --wasm-dir {} --out {}",
+            "{} is out of date ({mode}) — regenerate it with: registry-gen --wasm-dir {} --out {}",
             out.display(),
             wasm_dir.display(),
             out.display()
         );
     }
-    std::fs::write(out, &rendered).with_context(|| format!("write {}", out.display()))?;
-    println!("wrote {} ({plugins} plugins at {tag})", out.display());
+    std::fs::write(out, render(&output)).with_context(|| format!("write {}", out.display()))?;
+    println!("wrote {} ({plugins} plugins)", out.display());
     Ok(())
+}
+
+fn plugin_by_id<'a>(registry: &'a Value, id: &str) -> Option<&'a Value> {
+    registry
+        .get("plugins")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|plugin| plugin.get("id").and_then(Value::as_str) == Some(id))
+}
+
+/// Compares one entry's metadata (ignores `sha256` and `size_bytes`).
+fn equivalent_plugin_metadata(a: &Value, b: &Value) -> bool {
+    let mut a = a.clone();
+    let mut b = b.clone();
+    for value in [&mut a, &mut b] {
+        if let Some(object) = value.as_object_mut() {
+            object.remove("sha256");
+            object.remove("size_bytes");
+        }
+    }
+    a == b
+}
+
+/// Replaces (or inserts) the generated plugin entry in the existing `--out` registry,
+/// keeping every other entry untouched; a missing registry starts a fresh root.
+fn merge_plugin(generated: &Value, out: &Path) -> Result<Value> {
+    let entry = generated["plugins"]
+        .as_array()
+        .and_then(|plugins| plugins.first())
+        .cloned()
+        .context("generated registry has no plugin entry")?;
+    let id = entry
+        .get("id")
+        .and_then(Value::as_str)
+        .context("generated plugin entry has no id")?
+        .to_string();
+    let existing = match std::fs::read_to_string(out) {
+        Ok(text) => Some(
+            serde_json::from_str::<Value>(&text)
+                .with_context(|| format!("parse {} as JSON", out.display()))?,
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("read {}", out.display())),
+    };
+    let mut root = match existing {
+        Some(Value::Object(object)) => object,
+        Some(_) => bail!("{} must be a JSON object", out.display()),
+        None => {
+            let mut root = Map::new();
+            root.insert("schema".to_string(), json!(1));
+            root.insert("name".to_string(), json!(REGISTRY_NAME));
+            root.insert("description".to_string(), json!(REGISTRY_DESCRIPTION));
+            root.insert("homepage".to_string(), json!(REGISTRY_HOMEPAGE));
+            root
+        }
+    };
+    let mut plugins: Vec<Value> = root
+        .get("plugins")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    plugins.retain(|plugin| plugin.get("id").and_then(Value::as_str) != Some(id.as_str()));
+    plugins.push(entry);
+    plugins.sort_by(|a, b| {
+        a.get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .cmp(b.get("id").and_then(Value::as_str).unwrap_or(""))
+    });
+    root.insert(
+        "generated_at".to_string(),
+        generated
+            .get("generated_at")
+            .cloned()
+            .unwrap_or(Value::Null),
+    );
+    root.insert("plugins".to_string(), Value::Array(plugins));
+    Ok(Value::Object(root))
 }
 
 fn render(value: &Value) -> String {
@@ -196,7 +314,7 @@ struct PluginPackage {
     dependencies: Vec<String>,
 }
 
-fn generate(tag: &str, wasm_dir: &Path) -> Result<Value> {
+fn generate(wasm_dir: &Path, plugin: Option<&str>) -> Result<Value> {
     let metadata = cargo_metadata()?;
     let workspace_root = metadata
         .get("workspace_root")
@@ -260,6 +378,11 @@ fn generate(tag: &str, wasm_dir: &Path) -> Result<Value> {
         if !is_plugin_id(&id) {
             bail!("{package_name}: derived plugin id {id:?} is not a valid registry id");
         }
+        if plugin.is_some_and(|plugin| plugin != id) {
+            continue;
+        }
+        let crate_version = required_string(package, "version")?;
+        let tag = plugin_tag(&id, &crate_version);
         let plugin = PluginPackage {
             id: id.clone(),
             name: required_string(plugin_meta, "display_name")?,
@@ -278,11 +401,16 @@ fn generate(tag: &str, wasm_dir: &Path) -> Result<Value> {
             bail!("{} is empty", wasm_path.display());
         }
         let sha256 = sha256_hex(&bytes);
-        let entry = plugin_entry(&plugin, tag, &meta, &asset, &sha256, bytes.len());
+        let entry = plugin_entry(&plugin, &tag, &meta, &asset, &sha256, bytes.len());
         plugins.insert(id, entry);
     }
     if plugins.is_empty() {
-        bail!("no provider crates with [package.metadata.atomic-router] found");
+        match plugin {
+            Some(id) => bail!(
+                "plugin {id:?} not found (no crates/provider-* package with that registry id)"
+            ),
+            None => bail!("no provider crates with [package.metadata.atomic-router] found"),
+        }
     }
     let generated_at = generated_at();
     let mut root = Map::new();
@@ -296,6 +424,11 @@ fn generate(tag: &str, wasm_dir: &Path) -> Result<Value> {
         Value::Array(plugins.into_values().collect()),
     );
     Ok(Value::Object(root))
+}
+
+/// The per-plugin release tag: `<id>-v<X.Y.Z>` — every crate owns its `[package].version`.
+fn plugin_tag(id: &str, version: &str) -> String {
+    format!("{id}-v{version}")
 }
 
 fn plugin_entry(
@@ -536,7 +669,12 @@ fn validate_plugin(plugin: &Value) -> Result<String> {
         .and_then(Value::as_str)
         .context("missing required string `version`")?;
     if !is_version_tag(version) {
-        bail!("`version` {version:?} must be a release tag vX.Y.Z");
+        bail!("`version` {version:?} must be a release tag <id>-vX.Y.Z (or legacy vX.Y.Z)");
+    }
+    if let Some((Some(prefix), _)) = tag_parts(version)
+        && prefix != id
+    {
+        bail!("`version` {version:?} must be prefixed with the plugin id: {id}-vX.Y.Z");
     }
     let contract = entry
         .get("contract")
@@ -627,10 +765,25 @@ fn is_prerelease(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
 }
 
+/// Splits a release tag into `(plugin id prefix, version after the v)`: `<id>-vX.Y.Z` has
+/// a prefix, a legacy plain `vX.Y.Z` has none.
+fn tag_parts(value: &str) -> Option<(Option<&str>, &str)> {
+    if let Some(rest) = value.strip_prefix('v') {
+        return Some((None, rest));
+    }
+    let (prefix, rest) = value.split_once("-v")?;
+    Some((Some(prefix), rest))
+}
+
 fn is_version_tag(value: &str) -> bool {
-    let Some(rest) = value.strip_prefix('v') else {
+    let Some((prefix, rest)) = tag_parts(value) else {
         return false;
     };
+    if let Some(prefix) = prefix
+        && !is_plugin_id(prefix)
+    {
+        return false;
+    }
     let (core, pre) = match rest.split_once('-') {
         Some((core, pre)) => (core, Some(pre)),
         None => (rest, None),
@@ -759,6 +912,9 @@ mod tests {
             ("short sha", |p| p["sha256"] = json!("abc")),
             ("uppercase sha", |p| p["sha256"] = json!("A".repeat(64))),
             ("bad version", |p| p["version"] = json!("0.1.0")),
+            ("version without plugin prefix", |p| {
+                p["version"] = json!("other-v0.1.0")
+            }),
             ("bad contract", |p| p["contract"] = json!("v0.4.0")),
             ("bad min_router_version", |p| {
                 p["min_router_version"] = json!("0.5")
@@ -851,7 +1007,7 @@ mod tests {
         };
         let entry = plugin_entry(
             &plugin,
-            "v0.1.0",
+            &plugin_tag("atomic_mail_agentic", "0.1.0"),
             &meta,
             "atomic_router_provider_atomic_mail_agentic.wasm",
             &"c".repeat(64),
@@ -862,7 +1018,7 @@ mod tests {
             entry["asset"],
             "atomic_router_provider_atomic_mail_agentic.wasm"
         );
-        assert_eq!(entry["version"], "v0.1.0");
+        assert_eq!(entry["version"], "atomic_mail_agentic-v0.1.0");
         assert_eq!(entry["contract"], "0.4.0");
         assert_eq!(entry["min_router_version"], "0.5.0");
         assert_eq!(entry["size_bytes"], 42);
@@ -889,5 +1045,98 @@ mod tests {
             hex,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[test]
+    fn version_tags_accept_plugin_prefix_and_legacy_plain() {
+        assert!(is_version_tag("exa-v0.1.0"));
+        assert!(is_version_tag("atomic_mail_agentic-v1.2.3-rc.1"));
+        assert!(is_version_tag("v0.1.0"));
+        assert!(is_version_tag("v1.2.3-beta.2"));
+        assert!(!is_version_tag("0.1.0"));
+        assert!(!is_version_tag("exa-v0.1"));
+        assert!(!is_version_tag("Exa-v0.1.0"));
+        assert!(!is_version_tag("exa-v1.2.3_4"));
+        assert_eq!(tag_parts("exa-v0.1.0"), Some((Some("exa"), "0.1.0")));
+        assert_eq!(tag_parts("v0.1.0"), Some((None, "0.1.0")));
+        assert_eq!(tag_parts("exa-0.1.0"), None);
+        assert_eq!(plugin_tag("exa", "0.1.0"), "exa-v0.1.0");
+    }
+
+    #[test]
+    fn prefixed_version_must_match_the_entry_id() {
+        let mut plugin = sample_plugin("fal");
+        plugin["version"] = json!("fal-v0.2.0");
+        let registry = sample_registry(vec![plugin.clone()]);
+        assert!(validate_registry(&registry).is_ok());
+        plugin["version"] = json!("monid-v0.2.0");
+        let registry = sample_registry(vec![plugin]);
+        let error = validate_registry(&registry).expect_err("prefix mismatch");
+        assert!(format!("{error:#}").contains("prefixed with the plugin id"));
+    }
+
+    #[test]
+    fn merge_plugin_replaces_one_entry_and_keeps_the_rest() {
+        let dir = std::env::temp_dir().join(format!("registry-gen-merge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let out = dir.join("registry.json");
+        let existing = sample_registry(vec![sample_plugin("fal"), sample_plugin("monid")]);
+        std::fs::write(&out, render(&existing)).expect("write");
+        let mut fresh = sample_plugin("monid");
+        fresh["version"] = json!("monid-v0.3.0");
+        fresh["sha256"] = json!("b".repeat(64));
+        fresh["size_bytes"] = json!(77);
+        let generated = sample_registry(vec![fresh]);
+        let merged = merge_plugin(&generated, &out).expect("merged");
+        let ids: Vec<&str> = merged["plugins"]
+            .as_array()
+            .expect("plugins")
+            .iter()
+            .map(|plugin| plugin["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, vec!["fal", "monid"]);
+        assert_eq!(merged["plugins"][0]["version"], "v0.1.0");
+        assert_eq!(merged["plugins"][1]["version"], "monid-v0.3.0");
+        assert_eq!(merged["plugins"][1]["size_bytes"], 77);
+        assert!(validate_registry(&merged).is_ok());
+
+        // A new plugin id is inserted; a missing registry starts a fresh root.
+        let mut exa = sample_plugin("exa");
+        exa["version"] = json!("exa-v0.1.0");
+        let merged = merge_plugin(&sample_registry(vec![exa]), &out).expect("merged");
+        let ids: Vec<&str> = merged["plugins"]
+            .as_array()
+            .expect("plugins")
+            .iter()
+            .map(|plugin| plugin["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, vec!["exa", "fal", "monid"]);
+        let fresh_path = dir.join("fresh.json");
+        let _ = std::fs::remove_file(&fresh_path);
+        let mut exa = sample_plugin("exa");
+        exa["version"] = json!("exa-v0.1.0");
+        let merged = merge_plugin(&sample_registry(vec![exa]), &fresh_path).expect("fresh");
+        assert_eq!(merged["schema"], 1);
+        assert_eq!(merged["plugins"].as_array().expect("plugins").len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn plugin_metadata_comparison_ignores_hash_and_size_only() {
+        let a = sample_plugin("exa");
+        let mut b = a.clone();
+        b["sha256"] = json!("b".repeat(64));
+        b["size_bytes"] = json!(9);
+        assert!(equivalent_plugin_metadata(&a, &b));
+        b["version"] = json!("exa-v0.1.0");
+        assert!(!equivalent_plugin_metadata(&a, &b));
+        b["version"] = a["version"].clone();
+        b["description"] = json!("changed");
+        assert!(!equivalent_plugin_metadata(&a, &b));
+        assert_eq!(
+            plugin_by_id(&sample_registry(vec![a.clone()]), "exa"),
+            Some(&a)
+        );
+        assert_eq!(plugin_by_id(&sample_registry(vec![a]), "fal"), None);
     }
 }
