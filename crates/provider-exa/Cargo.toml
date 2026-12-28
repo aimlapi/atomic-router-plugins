@@ -1,0 +1,26 @@
+[package]
+name = "atomic-router-provider-exa"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+atomic-router-provider-sdk = { path = "../../sdk" }
+serde_json = { workspace = true }
+
+[package.metadata.atomic-router]
+display_name = "Exa"
+description = "Web search, cited answers, page contents and deep research through the Exa search API."
+category = "search"
+tags = ["search", "web", "research"]
+homepage = "https://exa.ai"
+author = "aimlapi"
+
+[lints]
+workspace = true

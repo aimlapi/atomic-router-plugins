@@ -68,6 +68,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "atomic-router-provider-exa"
+version = "0.1.0"
+dependencies = [
+ "atomic-router-provider-sdk",
+ "serde_json",
+]
+
+[[package]]
 name = "atomic-router-provider-fal"
 version = "0.2.0"
 dependencies = [
@@ -123,14 +131,14 @@ dependencies = [
 
 [[package]]
 name = "atomic-router-provider-sdk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "wit-bindgen",
 ]
 
 [[package]]
 name = "atomic-router-registry-gen"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
