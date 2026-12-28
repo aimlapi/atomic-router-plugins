@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-28T15:39:57Z",
+  "generated_at": "2026-12-28T15:42:31Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -155,8 +155,8 @@
       "id": "openrouter",
       "min_router_version": "0.7.0",
       "name": "OpenRouter",
-      "sha256": "7d444a359443276f9ab7dcd61af7d417f1b33db00b3477e2d0456e65eb1deefd",
-      "size_bytes": 1170374,
+      "sha256": "814d7521c7fee03b4c45747a95e7b54925a6aa6350e0b37e81324155b45c25e6",
+      "size_bytes": 1170242,
       "tags": [
         "chat",
         "embedding",
