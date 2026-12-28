@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-28T13:42:11Z",
+  "generated_at": "2026-12-28T15:39:57Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -35,8 +35,8 @@
       "id": "exa",
       "min_router_version": "0.7.0",
       "name": "Exa",
-      "sha256": "adba872ec560e1bc790ce37678466656b35520c70344a3928c27e8ff73ca264c",
-      "size_bytes": 343520,
+      "sha256": "7e48ead3e5efa8f30600ae09420501b14e17866e8e22ee6ec498b609a2c9d3c1",
+      "size_bytes": 343006,
       "tags": [
         "search",
         "web",
