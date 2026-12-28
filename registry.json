@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-28T16:05:03Z",
+  "generated_at": "2026-12-28T16:06:58Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -75,8 +75,8 @@
       "id": "hirebase",
       "min_router_version": "0.7.0",
       "name": "Hirebase",
-      "sha256": "da176e0f1f68a0b3678ff1c79936748021bfc8242fdd0d94fbf293437198499c",
-      "size_bytes": 862997,
+      "sha256": "c46ea600e7d8d5cb5db4cffd9b1e8331c1ed38547969793bf433945f54c1d245",
+      "size_bytes": 862389,
       "tags": [
         "jobs",
         "hiring"
