@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-28T15:42:31Z",
+  "generated_at": "2026-12-28T16:02:48Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -55,8 +55,8 @@
       "id": "fal",
       "min_router_version": "0.7.0",
       "name": "fal",
-      "sha256": "81d2052743e3d2624742174c65a97a4ebd27ad972e07403dfe2ef882b12d2c6c",
-      "size_bytes": 602327,
+      "sha256": "92898f023e0d471eba22f2800e6d093d5db8712eeb60b87964cb1fd715021d23",
+      "size_bytes": 601887,
       "tags": [
         "image",
         "video",
