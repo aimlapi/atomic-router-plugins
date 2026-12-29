@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-29T10:53:08Z",
+  "generated_at": "2026-12-29T11:03:18Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -37,8 +37,8 @@
       "id": "apollo",
       "min_router_version": "0.7.0",
       "name": "Apollo",
-      "sha256": "fcff9a1608f591bd3e49651c05af9a3d8e05930c225d75254d6f942f4862984c",
-      "size_bytes": 393671,
+      "sha256": "5640cfea3130826e20b203ab6c2236fabb5527edd667cb0b58b7cc9e15ed068c",
+      "size_bytes": 396789,
       "tags": [
         "apollo",
         "people",
