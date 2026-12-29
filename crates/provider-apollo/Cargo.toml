@@ -1,0 +1,26 @@
+[package]
+name = "atomic-router-provider-apollo"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+atomic-router-provider-sdk = { path = "../../sdk" }
+serde_json = { workspace = true }
+
+[package.metadata.atomic-router]
+display_name = "Apollo"
+description = "Apollo.io B2B people and company data: people search, people enrichment (email, LinkedIn, Twitter), company search and enrichment, job postings."
+category = "enrichment"
+tags = ["apollo", "people", "enrichment", "email", "linkedin"]
+homepage = "https://www.apollo.io"
+author = "aimlapi"
+
+[lints]
+workspace = true

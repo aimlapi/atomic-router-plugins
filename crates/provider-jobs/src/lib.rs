@@ -25,8 +25,8 @@ use atomic_router_provider_sdk::atomic_router::provider::types::*;
 use serde_json::{Value, json};
 
 use crate::tools::{
-    ATOMIC_MAIL_DEP, DependencyResponse, Deps, HIREBASE_DEP, JEV_DEP, OPAQUE_REQUEST_SCHEMA,
-    ToolOutcome,
+    ANYAPI_DEP, APOLLO_DEP, ATOMIC_MAIL_DEP, DependencyResponse, Deps, HIREBASE_DEP, JEV_DEP,
+    OPAQUE_REQUEST_SCHEMA, ToolOutcome,
 };
 
 struct Component;
@@ -74,6 +74,8 @@ fn descriptor() -> Descriptor {
             HIREBASE_DEP.to_string(),
             ATOMIC_MAIL_DEP.to_string(),
             JEV_DEP.to_string(),
+            ANYAPI_DEP.to_string(),
+            APOLLO_DEP.to_string(),
         ],
         catalog_ttl_s: 0,
         oauth: None,
@@ -249,6 +251,8 @@ mod tests {
                 "github:aimlapi/atomic-router-plugins:atomic_router_provider_hirebase.wasm",
                 "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail_agentic.wasm",
                 "github:aimlapi/atomic-router-plugins:atomic_router_provider_jev.wasm",
+                "github:aimlapi/atomic-router-plugins:atomic_router_provider_anyapi.wasm",
+                "github:aimlapi/atomic-router-plugins:atomic_router_provider_apollo.wasm",
             ]
         );
         assert_eq!(
@@ -257,12 +261,13 @@ mod tests {
                 "jobs_profile",
                 "jobs_create_resume",
                 "jobs_find_companies",
+                "jobs_find_social",
                 "jobs_get_contacts",
                 "jobs_match",
                 "jobs_send_resume",
             ]
         );
-        assert_eq!(descriptor.entries.len(), 6);
+        assert_eq!(descriptor.entries.len(), 7);
         for entry in &descriptor.entries {
             assert_eq!(entry.kind, EntryKind::Tool);
             assert_eq!(entry.manifest.price.currency, "USD");
@@ -303,7 +308,7 @@ mod tests {
         );
         let manifest = include_str!("../Cargo.toml");
         assert!(
-            manifest.contains("dependencies = [\"hirebase\", \"atomic_mail_agentic\", \"jev\"]"),
+            manifest.contains("dependencies = [\"hirebase\", \"atomic_mail_agentic\", \"jev\", \"anyapi\", \"apollo\"]"),
             "Cargo.toml metadata must declare atomic_mail_agentic"
         );
         assert!(

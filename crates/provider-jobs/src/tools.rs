@@ -24,6 +24,10 @@ pub(crate) const ATOMIC_MAIL_DEP: &str =
     "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail_agentic.wasm";
 pub(crate) const JEV_DEP: &str =
     "github:aimlapi/atomic-router-plugins:atomic_router_provider_jev.wasm";
+pub(crate) const ANYAPI_DEP: &str =
+    "github:aimlapi/atomic-router-plugins:atomic_router_provider_anyapi.wasm";
+pub(crate) const APOLLO_DEP: &str =
+    "github:aimlapi/atomic-router-plugins:atomic_router_provider_apollo.wasm";
 
 const RESUME_FILE: &str = "resume.md";
 const RESUME_EMBEDDING_FILE: &str = "resume_embedding.json";
@@ -151,7 +155,8 @@ fn company_filters_schema() -> Value {
             "industry": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
             "job_category": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
             "salary_min": {"type": "number", "minimum": 0},
-            "days_ago": {"type": "integer", "minimum": 1}
+            "days_ago": {"type": "integer", "minimum": 1},
+            "job_board": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}], "description": "Hirebase job-board source filter, e.g. linkedin, greenhouse, lever, workable (values as Hirebase reports them, lowercase)."}
         },
         "additionalProperties": false
     })
@@ -233,7 +238,10 @@ fn jobs_get_contacts_input() -> Value {
             "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
             "task_id": {"type": "string", "description": "Resume polling a pending contacts_extraction or enrich_contact task."},
             "wait_ms": {"type": "integer", "minimum": 0, "maximum": 55000, "default": 30000},
-            "enrich": {"type": "boolean", "description": "Run enrich_contact (work email reveal) for the top contacts; $0.05 per email found."}
+            "enrich": {"type": "boolean", "description": "Also find a missing work email: Hirebase enrich_contact reveal on the hirebase path, or AnyAPI linkedin.email ($0.012, LinkedIn URL -> validated work email) on the apollo path."},
+            "source": {"type": "string", "enum": ["auto", "apollo", "hirebase"], "description": "Contact source: apollo = Apollo People Search (free) then People Enrichment (1 Apollo credit per person: name, title, email, email_status, linkedin_url, twitter_url/x_handle, github_url); hirebase = Hirebase Hiring Manager (hirebase_contacts); auto (default) = apollo when a company domain is known, else hirebase."},
+            "domain": {"type": "string", "description": "Company website domain for Apollo (e.g. acme.com); inferred from the Hirebase job's company_link when omitted."},
+            "titles": {"type": "array", "items": {"type": "string"}, "description": "Apollo People Search job titles (default: hiring manager, engineering manager, head of engineering, vp of engineering, recruiter, talent acquisition, technical recruiter)."}
         },
         "additionalProperties": false
     })
@@ -259,7 +267,12 @@ fn jobs_get_contacts_output() -> Value {
                         "function": {"type": ["string", "null"]},
                         "reason": {"type": ["string", "null"]},
                         "email_status": {"type": ["string", "null"]},
-                        "phone_number": {"type": ["string", "null"]}
+                        "phone_number": {"type": ["string", "null"]},
+                        "twitter_url": {"type": ["string", "null"]},
+                        "x_handle": {"type": ["string", "null"]},
+                        "github_url": {"type": ["string", "null"]},
+                        "source": {"type": ["string", "null"]},
+                        "domain": {"type": ["string", "null"]}
                     },
                     "additionalProperties": true
                 }
@@ -416,6 +429,13 @@ const ENTRY_SPECS: &[EntrySpec] = &[
         tags: &["jobs", "companies", "search", "tools"],
         input_schema: jobs_find_companies_input,
         output_schema: jobs_find_companies_output,
+    },
+    EntrySpec {
+        name: "jobs_find_social",
+        description: "Find hiring posts and LinkedIn job listings through AnyAPI — sources: x (X/Twitter hiring posts via anyapi_twitter_search, ~$0.0004/call), linkedin_jobs (LinkedIn job listings via anyapi_linkedin_jobs, ~$0.0195/call), linkedin_posts (LinkedIn hiring posts via anyapi_linkedin_web_search_posts, ~$0.0012/call); default sources [x, linkedin_jobs]. query is the role keywords; optional location, limit 1-25 per source, days_ago (X since: date; linkedin_jobs postedLimit; linkedin_posts datePosted), remote (LinkedIn jobs). Returns {results:[{source, job_title, company_name, location_raw, application_link, date_posted, description, author?, salary?}], costs}; results can be passed straight to jobs_match (description carries the post/job text).",
+        tags: &["jobs", "social", "search", "tools"],
+        input_schema: jobs_find_social_input,
+        output_schema: jobs_find_social_output,
     },
     EntrySpec {
         name: "jobs_get_contacts",
@@ -830,6 +850,7 @@ pub(crate) async fn dispatch<D: Deps>(
         "jobs_profile" => jobs_profile(deps, dir, &args).await,
         "jobs_create_resume" => jobs_create_resume(deps, dir, &args).await,
         "jobs_find_companies" => jobs_find_companies(deps, dir, &args).await,
+        "jobs_find_social" => jobs_find_social(deps, &args).await,
         "jobs_get_contacts" => jobs_get_contacts(deps, dir, &args).await,
         "jobs_match" => jobs_match(deps, dir, &args).await,
         "jobs_send_resume" => jobs_send_resume(deps, dir, &args).await,
@@ -1328,6 +1349,32 @@ fn company_filter_args(args: &Map<String, Value>) -> Result<Map<String, Value>, 
                         return Err(invalid(format!(
                             "`filters.{key}` must be a non-empty string or array of strings"
                         )));
+                    }
+                }
+            }
+            "job_board" => {
+                if value.is_null() {
+                    continue;
+                }
+                match value {
+                    Value::String(text) if !text.trim().is_empty() => {
+                        out.insert("job_board".to_string(), json!([text.trim()]));
+                    }
+                    Value::Array(_) => {
+                        let items = string_list_arg(filters, "job_board")?
+                            .unwrap_or_default()
+                            .into_iter()
+                            .map(|text| text.trim().to_string())
+                            .filter(|text| !text.is_empty())
+                            .collect::<Vec<_>>();
+                        if !items.is_empty() {
+                            out.insert("job_board".to_string(), json!(items));
+                        }
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "`filters.job_board` must be a non-empty string or array of strings",
+                        ));
                     }
                 }
             }
@@ -1851,8 +1898,101 @@ async fn jobs_get_contacts<D: Deps>(
     let task_id_arg = nonempty_string_arg(args, "task_id")?;
     let roles = string_list_arg(args, "roles")?.unwrap_or_default();
     let (relationships, functions) = map_roles(&roles)?;
+    let source = nonempty_string_arg(args, "source")?.unwrap_or_else(|| "auto".to_string());
+    if !matches!(source.as_str(), "auto" | "apollo" | "hirebase") {
+        return Err(invalid("`source` must be auto, apollo or hirebase"));
+    }
+    let domain_arg = nonempty_string_arg(args, "domain")?;
     let started = deps.now_ms();
     let mut costs = Costs::default();
+    if source != "hirebase" && task_id_arg.is_none() {
+        let mut domain = domain_arg.clone();
+        let mut company_name = company_arg.clone();
+        if domain.is_none()
+            && (job_id_arg.is_some() || company_slug.is_some() || company_arg.is_some())
+        {
+            if let Some(job_id) = &job_id_arg {
+                let response = deps
+                    .call_tool(HIREBASE_DEP, "hirebase_get_job", json!({"job_id": job_id}))
+                    .await?;
+                costs.add_tool(HIREBASE_DEP, "hirebase_get_job", response.usd);
+                if !response.is_error {
+                    domain = response
+                        .value
+                        .get("company_link")
+                        .and_then(Value::as_str)
+                        .and_then(normalize_domain);
+                    company_name = company_name.or_else(|| {
+                        response
+                            .value
+                            .get("company_name")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    });
+                }
+            } else {
+                let mut search = Map::new();
+                if let Some(slug) = &company_slug {
+                    search.insert("company_slugs".to_string(), json!([slug]));
+                } else if let Some(company) = &company_arg {
+                    search.insert("company_names".to_string(), json!([company]));
+                }
+                search.insert("limit".to_string(), json!(1));
+                search.insert("sort_by".to_string(), json!("date_posted"));
+                search.insert("sort_order".to_string(), json!("desc"));
+                let response = deps
+                    .call_tool(HIREBASE_DEP, "hirebase_search_jobs", Value::Object(search))
+                    .await?;
+                costs.add_tool(HIREBASE_DEP, "hirebase_search_jobs", response.usd);
+                if !response.is_error
+                    && let Some(job) = response
+                        .value
+                        .get("jobs")
+                        .and_then(Value::as_array)
+                        .and_then(|jobs| jobs.first())
+                {
+                    domain = job
+                        .get("company_link")
+                        .and_then(Value::as_str)
+                        .and_then(normalize_domain);
+                    company_name = company_name.or_else(|| {
+                        job.get("company_name")
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    });
+                }
+            }
+        }
+        if let Some(domain) = domain {
+            let contacts = contacts_via_apollo(
+                deps,
+                args,
+                limit,
+                &domain,
+                company_name.as_deref(),
+                enrich,
+                &mut costs,
+            )
+            .await?;
+            if !contacts.is_empty() || source == "apollo" {
+                return Ok(ToolOutcome::ok(json!({
+                    "contacts": contacts,
+                    "pending": false,
+                    "source": "apollo",
+                    "domain": domain,
+                    "costs": costs.to_value(),
+                })));
+            }
+        } else if source == "apollo" {
+            return Ok(ToolOutcome::error(json!({
+                "contacts": [],
+                "pending": false,
+                "source": "apollo",
+                "error": {"code": "no_domain", "message": "could not resolve a company domain; pass `domain` (e.g. acme.com)"},
+                "costs": costs.to_value(),
+            })));
+        }
+    }
     costs.add_note(
         "hirebase_contacts: Free 5 free lookups, then included Hiring Manager runs or $0.30 per run that finds a contact; email reveal $0.05 and phone reveal $0.40 when found; nothing charged when nothing is found (settled when the task finishes).",
     );
@@ -3153,6 +3293,441 @@ async fn jobs_send_resume<D: Deps>(
     Ok(ToolOutcome::ok(out))
 }
 
+// ---------------------------------------------------------------------------------------
+// jobs_find_social (AnyAPI: X hiring posts + LinkedIn jobs/posts)
+// ---------------------------------------------------------------------------------------
+
+fn jobs_find_social_input() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "minLength": 1, "description": "Role keywords to search for, e.g. 'founding engineer' or 'senior Rust engineer'."},
+            "sources": {
+                "type": "array",
+                "items": {"type": "string", "enum": ["x", "linkedin_jobs", "linkedin_posts"]},
+                "description": "Sources to search (default [\"x\",\"linkedin_jobs\"]). x = X hiring posts (anyapi_twitter_search, ~$0.0004/call, up to ~20 per page); linkedin_jobs = LinkedIn job listings (anyapi_linkedin_jobs, ~$0.0195/call, up to 25, with description/salary); linkedin_posts = LinkedIn hiring posts (anyapi_linkedin_web_search_posts, ~$0.0012/call)."
+            },
+            "location": {"type": "string", "description": "Location filter for the LinkedIn sources (city, region or country)."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 25, "default": 10, "description": "Max results returned per source (default 10)."},
+            "days_ago": {"type": "integer", "minimum": 1, "maximum": 90, "description": "Only posts/jobs from the last N days (X: since:YYYY-MM-DD; linkedin_jobs: postedLimit; linkedin_posts: datePosted)."},
+            "remote": {"type": "boolean", "description": "LinkedIn jobs only: remote roles."}
+        },
+        "required": ["query"],
+        "additionalProperties": false
+    })
+}
+
+fn jobs_find_social_output() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "results": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "source": {"type": "string"},
+                        "job_title": {"type": ["string", "null"]},
+                        "company_name": {"type": ["string", "null"]},
+                        "location_raw": {"type": ["string", "null"]},
+                        "application_link": {"type": ["string", "null"]},
+                        "date_posted": {"type": ["string", "null"]},
+                        "description": {"type": ["string", "null"]},
+                        "author": {"type": ["string", "null"]},
+                        "salary": {"type": ["object", "string", "null"]}
+                    },
+                    "additionalProperties": true
+                }
+            },
+            "costs": {"type": "object"}
+        },
+        "required": ["results", "costs"],
+        "additionalProperties": true
+    })
+}
+
+fn civil_date(days_since_epoch: i64) -> String {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn epoch_date(seconds: u64) -> String {
+    civil_date((seconds / 86_400) as i64)
+}
+
+fn days_ago_date(now_ms: u64, days: u64) -> String {
+    civil_date((now_ms / 86_400_000) as i64 - days as i64)
+}
+
+async fn jobs_find_social<D: Deps>(
+    deps: &D,
+    args: &Map<String, Value>,
+) -> Result<ToolOutcome, ProviderError> {
+    let query =
+        nonempty_string_arg(args, "query")?.ok_or_else(|| invalid("`query` is required"))?;
+    let sources = string_list_arg(args, "sources")?.unwrap_or_default();
+    let sources: Vec<String> = if sources.is_empty() {
+        vec!["x".to_string(), "linkedin_jobs".to_string()]
+    } else {
+        sources
+    };
+    for source in &sources {
+        if !matches!(source.as_str(), "x" | "linkedin_jobs" | "linkedin_posts") {
+            return Err(invalid(format!(
+                "unknown `sources` value `{source}` (use x, linkedin_jobs or linkedin_posts)"
+            )));
+        }
+    }
+    let limit = u64_arg(args, "limit", 1, 25, 10)? as usize;
+    let days_ago = match args.get("days_ago") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .filter(|days| (1..=90).contains(days))
+                .ok_or_else(|| invalid("`days_ago` must be an integer between 1 and 90"))?,
+        ),
+    };
+    let location = nonempty_string_arg(args, "location")?;
+    let remote = bool_arg(args, "remote", false)?;
+    let mut costs = Costs::default();
+    let mut results: Vec<Value> = Vec::new();
+    for source in &sources {
+        match source.as_str() {
+            "x" => {
+                let mut q = format!(
+                    "{query} (hiring OR \"we are hiring\" OR \"we're hiring\" OR \"now hiring\" OR \"looking for\") lang:en -filter:replies"
+                );
+                if let Some(days) = days_ago {
+                    q.push_str(&format!(" since:{}", days_ago_date(deps.now_ms(), days)));
+                }
+                let response = deps
+                    .call_tool(
+                        ANYAPI_DEP,
+                        "anyapi_twitter_search",
+                        json!({"query": q, "queryType": "Latest"}),
+                    )
+                    .await?;
+                costs.add_tool(ANYAPI_DEP, "anyapi_twitter_search", response.usd);
+                if response.is_error {
+                    return Ok(ToolOutcome::error(json!({
+                        "results": results,
+                        "costs": costs.to_value(),
+                        "result": response.value,
+                    })));
+                }
+                let items = response
+                    .value
+                    .pointer("/output/data/items")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for item in items.iter().take(limit) {
+                    results.push(json!({
+                        "source": "x",
+                        "job_title": Value::Null,
+                        "company_name": item.get("authorName").cloned().unwrap_or(Value::Null),
+                        "location_raw": item.get("authorLocation").cloned().unwrap_or(Value::Null),
+                        "application_link": item.get("url").cloned().unwrap_or(Value::Null),
+                        "date_posted": item.get("createdUtc").and_then(Value::as_u64).map(epoch_date).map(Value::String).unwrap_or(Value::Null),
+                        "description": item.get("text").cloned().unwrap_or(Value::Null),
+                        "author": item.get("authorUsername").cloned().unwrap_or(Value::Null),
+                        "likes": item.get("likeCount").cloned().unwrap_or(Value::Null),
+                        "reposts": item.get("retweetCount").cloned().unwrap_or(Value::Null),
+                    }));
+                }
+            }
+            "linkedin_jobs" => {
+                let mut body = Map::new();
+                body.insert("query".to_string(), json!(query));
+                if let Some(location) = &location {
+                    body.insert("location".to_string(), json!(location));
+                }
+                if remote {
+                    body.insert("workplaceType".to_string(), json!("remote"));
+                }
+                if let Some(days) = days_ago {
+                    let posted = match days {
+                        1 => "1h",
+                        2..=7 => "24h",
+                        8..=31 => "week",
+                        _ => "month",
+                    };
+                    body.insert("postedLimit".to_string(), json!(posted));
+                }
+                let response = deps
+                    .call_tool(ANYAPI_DEP, "anyapi_linkedin_jobs", Value::Object(body))
+                    .await?;
+                costs.add_tool(ANYAPI_DEP, "anyapi_linkedin_jobs", response.usd);
+                if response.is_error {
+                    return Ok(ToolOutcome::error(json!({
+                        "results": results,
+                        "costs": costs.to_value(),
+                        "result": response.value,
+                    })));
+                }
+                let items = response
+                    .value
+                    .pointer("/output/data/items")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for item in items.iter().take(limit) {
+                    let company = match item.get("company") {
+                        Some(Value::Object(company)) => {
+                            company.get("name").cloned().unwrap_or(Value::Null)
+                        }
+                        Some(other) => other.clone(),
+                        None => Value::Null,
+                    };
+                    results.push(json!({
+                        "source": "linkedin_jobs",
+                        "job_id": item.get("id").cloned().unwrap_or(Value::Null),
+                        "job_title": item.get("title").cloned().unwrap_or(Value::Null),
+                        "company_name": company,
+                        "location_raw": item.get("location").cloned().unwrap_or(Value::Null),
+                        "application_link": item.get("url").cloned().or_else(|| item.get("applyUrl").cloned()).unwrap_or(Value::Null),
+                        "date_posted": item.get("createdUtc").and_then(Value::as_u64).map(epoch_date).map(Value::String).unwrap_or(Value::Null),
+                        "description": item.get("descriptionText").cloned().unwrap_or(Value::Null),
+                        "salary": item.get("salary").cloned().unwrap_or(Value::Null),
+                        "remote": item.get("remote").cloned().unwrap_or(Value::Null),
+                        "experience_level": item.get("experienceLevel").cloned().unwrap_or(Value::Null),
+                        "employment_type": item.get("employmentType").cloned().unwrap_or(Value::Null),
+                    }));
+                }
+            }
+            "linkedin_posts" => {
+                let mut body = Map::new();
+                body.insert("query".to_string(), json!(query));
+                if let Some(days) = days_ago {
+                    let posted = match days {
+                        1 => "last-hour",
+                        2 => "last-day",
+                        3..=7 => "last-week",
+                        8..=31 => "last-month",
+                        _ => "last-year",
+                    };
+                    body.insert("datePosted".to_string(), json!(posted));
+                }
+                let response = deps
+                    .call_tool(
+                        ANYAPI_DEP,
+                        "anyapi_linkedin_web_search_posts",
+                        Value::Object(body),
+                    )
+                    .await?;
+                costs.add_tool(ANYAPI_DEP, "anyapi_linkedin_web_search_posts", response.usd);
+                if response.is_error {
+                    return Ok(ToolOutcome::error(json!({
+                        "results": results,
+                        "costs": costs.to_value(),
+                        "result": response.value,
+                    })));
+                }
+                let items = response
+                    .value
+                    .pointer("/output/data/posts")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for item in items.iter().take(limit) {
+                    let author_name = item
+                        .get("authorName")
+                        .cloned()
+                        .or_else(|| {
+                            item.get("author")
+                                .and_then(|author| author.get("name"))
+                                .cloned()
+                        })
+                        .unwrap_or(Value::Null);
+                    results.push(json!({
+                        "source": "linkedin_posts",
+                        "job_title": Value::Null,
+                        "company_name": author_name,
+                        "location_raw": Value::Null,
+                        "application_link": item.get("url").cloned().unwrap_or(Value::Null),
+                        "date_posted": item.get("createdUtc").and_then(Value::as_u64).map(epoch_date).map(Value::String).unwrap_or(Value::Null),
+                        "description": item.get("text").cloned().unwrap_or(Value::Null),
+                        "author": item.get("authorUrl").cloned().unwrap_or(Value::Null),
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(ToolOutcome::ok(json!({
+        "results": results,
+        "costs": costs.to_value(),
+    })))
+}
+
+// ---------------------------------------------------------------------------------------
+// Apollo contacts (jobs_get_contacts source: apollo / auto)
+// ---------------------------------------------------------------------------------------
+
+fn normalize_domain(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let host = text.rsplit("://").next().unwrap_or(text);
+    let host = host.split(['/', '?', '#']).next().unwrap_or(host);
+    let host = host.trim_start_matches("www.").to_ascii_lowercase();
+    if host.contains('.') && !host.contains(' ') && !host.contains('@') {
+        Some(host)
+    } else {
+        None
+    }
+}
+
+fn x_handle(twitter_url: Option<&str>) -> Value {
+    let Some(url) = twitter_url else {
+        return Value::Null;
+    };
+    let segment = url
+        .trim()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("");
+    if segment.is_empty() {
+        Value::Null
+    } else {
+        json!(format!("@{segment}"))
+    }
+}
+
+fn first_email(value: &Value) -> Option<String> {
+    let emails = value
+        .pointer("/output/data/emails")
+        .and_then(Value::as_array)?;
+    for item in emails {
+        let candidate = item
+            .get("email")
+            .and_then(Value::as_str)
+            .or_else(|| item.as_str());
+        if let Some(candidate) = candidate
+            && candidate.contains('@')
+        {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
+async fn contacts_via_apollo<D: Deps>(
+    deps: &D,
+    args: &Map<String, Value>,
+    limit: usize,
+    domain: &str,
+    company: Option<&str>,
+    enrich: bool,
+    costs: &mut Costs,
+) -> Result<Vec<Value>, ProviderError> {
+    let titles = match string_list_arg(args, "titles")? {
+        Some(list) if !list.is_empty() => list,
+        _ => vec![
+            "hiring manager".to_string(),
+            "engineering manager".to_string(),
+            "head of engineering".to_string(),
+            "vp of engineering".to_string(),
+            "recruiter".to_string(),
+            "talent acquisition".to_string(),
+            "technical recruiter".to_string(),
+        ],
+    };
+    costs.add_note(
+        "apollo: People Search is free; People Enrichment spends 1 Apollo credit per person (even without an email); anyapi linkedin.email ($0.012) runs only with enrich:true when Apollo returned no email.",
+    );
+    let search = deps
+        .call_tool(
+            APOLLO_DEP,
+            "apollo_people_api_search",
+            json!({
+                "person_titles[]": titles,
+                "include_similar_titles": true,
+                "q_organization_domains_list[]": [domain],
+                "per_page": limit.max(1),
+            }),
+        )
+        .await?;
+    costs.add_tool(APOLLO_DEP, "apollo_people_api_search", search.usd);
+    if search.is_error {
+        return Ok(Vec::new());
+    }
+    let people = search
+        .value
+        .get("people")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut contacts = Vec::new();
+    for person in people.iter().take(limit) {
+        let Some(id) = person.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        let matched = deps
+            .call_tool(APOLLO_DEP, "apollo_people_enrichment", json!({"id": id}))
+            .await?;
+        costs.add_tool(APOLLO_DEP, "apollo_people_enrichment", matched.usd);
+        if matched.is_error {
+            continue;
+        }
+        let p = matched.value.get("person").cloned().unwrap_or(Value::Null);
+        if !p.is_object() {
+            continue;
+        }
+        let linkedin_url = p.get("linkedin_url").cloned().unwrap_or(Value::Null);
+        let mut email = p.get("email").cloned().unwrap_or(Value::Null);
+        if enrich
+            && email.is_null()
+            && let Some(linkedin) = linkedin_url.as_str()
+        {
+            let lookup = deps
+                .call_tool(
+                    ANYAPI_DEP,
+                    "anyapi_linkedin_email",
+                    json!({"profileUrl": linkedin}),
+                )
+                .await?;
+            costs.add_tool(ANYAPI_DEP, "anyapi_linkedin_email", lookup.usd);
+            if !lookup.is_error
+                && let Some(found) = first_email(&lookup.value)
+            {
+                email = json!(found);
+            }
+        }
+        let twitter_url = p.get("twitter_url").cloned().unwrap_or(Value::Null);
+        contacts.push(json!({
+            "name": p.get("name").cloned().unwrap_or(Value::Null),
+            "title": p.get("title").cloned().unwrap_or(Value::Null),
+            "company": company.map(|name| json!(name)).unwrap_or(Value::Null),
+            "linkedin_url": linkedin_url,
+            "twitter_url": twitter_url,
+            "x_handle": x_handle(twitter_url.as_str()),
+            "github_url": p.get("github_url").cloned().unwrap_or(Value::Null),
+            "email": email,
+            "email_status": p.get("email_status").cloned().unwrap_or(Value::Null),
+            "confidence": p.get("match_confidence").cloned().unwrap_or(Value::Null),
+            "city": p.get("city").cloned().unwrap_or(Value::Null),
+            "state": p.get("state").cloned().unwrap_or(Value::Null),
+            "country": p.get("country").cloned().unwrap_or(Value::Null),
+            "source": "apollo",
+            "domain": domain,
+        }));
+    }
+    Ok(contacts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3922,7 +4497,7 @@ mod tests {
                 &stub,
                 &dir,
                 "jobs_get_contacts",
-                object(json!({
+                object(json!({"source": "hirebase",
                     "job_id": "job1",
                     "company": "Acme",
                     "roles": ["hiring_manager", "hr"],
@@ -3966,7 +4541,7 @@ mod tests {
                 &stub,
                 &dir,
                 "jobs_get_contacts",
-                object(json!({"job_id": "job2", "wait_ms": 500})),
+                object(json!({"source": "hirebase", "job_id": "job2", "wait_ms": 500})),
             ))
             .expect("pending"),
         );
@@ -3988,7 +4563,7 @@ mod tests {
                 &stub,
                 &dir,
                 "jobs_get_contacts",
-                object(json!({"task_id": "t2", "company": "Acme"})),
+                object(json!({"source": "hirebase", "task_id": "t2", "company": "Acme"})),
             ))
             .expect("resume"),
         );
@@ -4010,7 +4585,7 @@ mod tests {
                 &stub,
                 &dir,
                 "jobs_get_contacts",
-                object(json!({"company": "Gamma"})),
+                object(json!({"source": "hirebase", "company": "Gamma"})),
             ))
             .expect("resolve"),
         );
@@ -4041,7 +4616,7 @@ mod tests {
                 &stub,
                 &dir,
                 "jobs_get_contacts",
-                object(json!({"job_id": "job5", "enrich": true})),
+                object(json!({"source": "hirebase", "job_id": "job5", "enrich": true})),
             ))
             .expect("enrich"),
         );
@@ -4079,7 +4654,9 @@ mod tests {
                 &stub,
                 &dir,
                 "jobs_get_contacts",
-                object(json!({"job_id": "job6", "enrich": true, "wait_ms": 300})),
+                object(
+                    json!({"source": "hirebase", "job_id": "job6", "enrich": true, "wait_ms": 300}),
+                ),
             ))
             .expect("pending enrich"),
         );
@@ -4096,7 +4673,7 @@ mod tests {
                 &stub,
                 &dir,
                 "jobs_get_contacts",
-                object(json!({"task_id": "e2"})),
+                object(json!({"source": "hirebase", "task_id": "e2"})),
             ))
             .expect("resume enrich"),
         );
@@ -4113,7 +4690,7 @@ mod tests {
             &stub,
             &dir,
             "jobs_get_contacts",
-            object(json!({"job_id": "job7"})),
+            object(json!({"source": "hirebase", "job_id": "job7"})),
         ))
         .expect("failed");
         assert!(failed.is_error);
@@ -4126,7 +4703,7 @@ mod tests {
             &stub,
             &dir,
             "jobs_get_contacts",
-            object(json!({"job_id": "job1", "wait_ms": 60000})),
+            object(json!({"source": "hirebase", "job_id": "job1", "wait_ms": 60000})),
         ))
         .expect_err("wait");
         assert_eq!(error.code, "invalid_request");

@@ -30,7 +30,7 @@ entries (0 models; 1,435 media, 62 tool; 1,465 own schemas, 1,447 priced) +
 `fal_schema`/`fal_request_get`; `monid` 5,300 entries (5,292 pinned + 8 static; 5,285 own
 schemas) + 9 embedding models. `atomic_mail_agentic` is the only mail
 plugin (OAuth; the API-key `atomic_mail` from v0.1.0 was removed in v0.2.0, D301) and
-`jobs` depends on it. `exa` has six static web-search tools (`exa_search`, `exa_answer`,
+`jobs` depends on it. `anyapi` syncs the full AnyAPI catalog (622 SKUs) into pinned `anyapi_<sku>` entries + 6 static tools (`anyapi` skill); `apollo` syncs the Apollo OpenAPI document (87 operations) into pinned `apollo_<operation>` entries (`apollo` skill); `exa` has six static web-search tools (`exa_search`, `exa_answer`,
 `exa_contents`, `exa_find_similar`, `exa_agent_run`, `exa_agent_run_get`) + an `exa` skill;
 the router's bundled `aimlapi` provider covers 448 models + 1,348
 entries (router repo, `crates/provider-aimlapi`).

@@ -1,9 +1,53 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-28T16:13:23Z",
+  "generated_at": "2026-12-29T10:08:28Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
+    {
+      "asset": "atomic_router_provider_anyapi.wasm",
+      "author": "aimlapi",
+      "category": "data",
+      "contract": "0.4.0",
+      "dependencies": [],
+      "description": "600+ scraping and data APIs behind one key — X and LinkedIn jobs/posts, people search, email finding — with automatic failover.",
+      "homepage": "https://getanyapi.com",
+      "id": "anyapi",
+      "min_router_version": "0.7.0",
+      "name": "AnyAPI",
+      "sha256": "e7781f760950ad5e39b269b4cfa4032382b402281c4534e44d641a4e2ef192e7",
+      "size_bytes": 401640,
+      "tags": [
+        "anyapi",
+        "social",
+        "jobs",
+        "enrichment",
+        "search"
+      ],
+      "version": "anyapi-v0.1.0"
+    },
+    {
+      "asset": "atomic_router_provider_apollo.wasm",
+      "author": "aimlapi",
+      "category": "enrichment",
+      "contract": "0.4.0",
+      "dependencies": [],
+      "description": "Apollo.io B2B people and company data: people search, people enrichment (email, LinkedIn, Twitter), company search and enrichment, job postings.",
+      "homepage": "https://www.apollo.io",
+      "id": "apollo",
+      "min_router_version": "0.7.0",
+      "name": "Apollo",
+      "sha256": "fcff9a1608f591bd3e49651c05af9a3d8e05930c225d75254d6f942f4862984c",
+      "size_bytes": 393671,
+      "tags": [
+        "apollo",
+        "people",
+        "enrichment",
+        "email",
+        "linkedin"
+      ],
+      "version": "apollo-v0.1.0"
+    },
     {
       "asset": "atomic_router_provider_atomic_mail_agentic.wasm",
       "author": "aimlapi",
@@ -110,20 +154,22 @@
       "dependencies": [
         "hirebase",
         "atomic_mail_agentic",
-        "jev"
+        "jev",
+        "anyapi",
+        "apollo"
       ],
       "description": "Job-search workflow tools (interview → resume → match → cover → send).",
       "homepage": "https://github.com/aimlapi/atomic-router-plugins",
       "id": "jobs",
       "min_router_version": "0.7.0",
       "name": "Jobs",
-      "sha256": "1cba9e3add1d1cdaf0d11425c4187356b2306352a763a9eebfd0eb2eff9ad474",
-      "size_bytes": 991817,
+      "sha256": "f4e174ccd228f4805b2d72d95f743e2ac2c84a34c2322d9ad149ceb8f02b93b1",
+      "size_bytes": 1212154,
       "tags": [
         "jobs",
         "combo"
       ],
-      "version": "jobs-v0.2.0"
+      "version": "jobs-v0.3.0"
     },
     {
       "asset": "atomic_router_provider_monid.wasm",

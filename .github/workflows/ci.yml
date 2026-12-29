@@ -32,6 +32,8 @@ env:
     atomic-router-provider-jev
     atomic-router-provider-jobs
     atomic-router-provider-exa
+    atomic-router-provider-anyapi
+    atomic-router-provider-apollo
   WASM_ASSETS: >-
     atomic_router_provider_openrouter.wasm
     atomic_router_provider_fal.wasm
@@ -41,6 +43,8 @@ env:
     atomic_router_provider_jev.wasm
     atomic_router_provider_jobs.wasm
     atomic_router_provider_exa.wasm
+    atomic_router_provider_anyapi.wasm
+    atomic_router_provider_apollo.wasm
 
 jobs:
   verify:
@@ -190,7 +194,9 @@ jobs:
               atomic-router-conformance "$dir/$asset" \
                 --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_hirebase.wasm=$dir/atomic_router_provider_hirebase.wasm" \
                 --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_atomic_mail_agentic.wasm=$dir/atomic_router_provider_atomic_mail_agentic.wasm" \
-                --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_jev.wasm=$dir/atomic_router_provider_jev.wasm"
+                --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_jev.wasm=$dir/atomic_router_provider_jev.wasm" \
+                --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_anyapi.wasm=$dir/atomic_router_provider_anyapi.wasm" \
+                --dep "github:aimlapi/atomic-router-plugins:atomic_router_provider_apollo.wasm=$dir/atomic_router_provider_apollo.wasm"
             else
               atomic-router-conformance "$dir/$asset"
             fi

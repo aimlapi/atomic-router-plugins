@@ -1,6 +1,6 @@
 [package]
 name = "atomic-router-provider-jobs"
-version = "0.2.0"
+version = "0.3.0"
 edition.workspace = true
 license.workspace = true
 description.workspace = true
@@ -23,7 +23,7 @@ category = "workflow"
 tags = ["jobs", "combo"]
 homepage = "https://github.com/aimlapi/atomic-router-plugins"
 author = "aimlapi"
-dependencies = ["hirebase", "atomic_mail_agentic", "jev"]
+dependencies = ["hirebase", "atomic_mail_agentic", "jev", "anyapi", "apollo"]
 
 [lints]
 workspace = true

@@ -10,6 +10,8 @@ members = [
   "crates/provider-jev",
   "crates/provider-jobs",
   "crates/provider-exa",
+  "crates/provider-anyapi",
+  "crates/provider-apollo",
   "crates/registry-gen",
 ]
 

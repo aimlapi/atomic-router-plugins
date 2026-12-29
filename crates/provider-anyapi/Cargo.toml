@@ -1,0 +1,26 @@
+[package]
+name = "atomic-router-provider-anyapi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+atomic-router-provider-sdk = { path = "../../sdk" }
+serde_json = { workspace = true }
+
+[package.metadata.atomic-router]
+display_name = "AnyAPI"
+description = "600+ scraping and data APIs behind one key — X and LinkedIn jobs/posts, people search, email finding — with automatic failover."
+category = "data"
+tags = ["anyapi", "social", "jobs", "enrichment", "search"]
+homepage = "https://getanyapi.com"
+author = "aimlapi"
+
+[lints]
+workspace = true

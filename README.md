@@ -22,8 +22,10 @@ v0.3.0 ships eight plugins (all contract `0.4.0`, router >= `0.6.0`):
 | `hirebase` | `crates/provider-hirebase` | 16 job-market tools + `hirebase` skill | `api_key` |
 | `atomic_mail_agentic` | `crates/provider-atomic-mail-agentic` | 14 hosted Atomic Mail MCP `mail_*` tools + `atomic-mail` skill | OAuth (`oauth` setting, RFC 9728/8414 discovery, DCR, PKCE S256) |
 | `jev` | `crates/provider-jev` | decision surface (`choice`, `noul`, `score`, `box`); live models | `api_key` |
-| `jobs` | `crates/provider-jobs` | six `jobs_*` workflow tools + `jobs` skill | none; depends on `hirebase`, `atomic_mail_agentic`, `jev` |
+| `jobs` | `crates/provider-jobs` | seven `jobs_*` workflow tools (incl. `jobs_find_social` for X/LinkedIn search) + `jobs` skill | none; depends on `hirebase`, `atomic_mail_agentic`, `jev`, `anyapi`, `apollo` |
 | `exa` | `crates/provider-exa` | six web-search tools (`exa_search`, `exa_answer`, `exa_contents`, `exa_find_similar`, `exa_agent_run`, `exa_agent_run_get`) + `exa` skill | `api_key` |
+| `anyapi` | `crates/provider-anyapi` | full sync catalog: one pinned `anyapi_<sku>` entry per AnyAPI SKU (622) + 6 static tools (`anyapi_catalog`, `anyapi_describe`, `anyapi_quote`, `anyapi_run`, `anyapi_result`, `anyapi_balance`) + `anyapi` skill | `api_key` |
+| `apollo` | `crates/provider-apollo` | full OpenAPI catalog: one pinned `apollo_<operation>` entry per Apollo operation (87) + `apollo` skill | `api_key` |
 
 `atomic_mail_agentic` is the only mail plugin: it talks to `https://mcp.atomicmail.ai/mcp`
 with an Atomic Mail account OAuth access token injected by the router host. The API-key

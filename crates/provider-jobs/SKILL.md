@@ -102,7 +102,9 @@ plugin:** you conduct the interview, write the prose, and decide what to call.
    - Filters: `locations` (structured `{city?, region?, country?}` objects),
      `work_arrangement` (`Remote` / `Hybrid` / `In-Person` — work arrangement, not
      geography), `seniority` (`Entry`/`Junior`/`Mid`/`Senior`/`Executive`), `industry`,
-     `job_category`, `salary_min`, `days_ago`. For remote roles give the geography too
+     `job_category`, `salary_min`, `days_ago`, `job_board` (Hirebase source board,
+     e.g. `linkedin` — ~2M LinkedIn-sourced jobs; also greenhouse, lever, workable…).
+     For remote roles give the geography too
      (e.g. `{"work_arrangement":"Remote","locations":[{"country":"Germany"}]}`).
    - A search with `query` or `use_resume:true` uses the semantic `hirebase_neural_search`
      (with the filters as `lexical`); with filters only it uses `hirebase_search_jobs`.
@@ -117,6 +119,16 @@ plugin:** you conduct the interview, write the prose, and decide what to call.
      and keep only `job_id`s and short summaries in the conversation. Present the
      shortlist with the real fields and the cost; never call a `limit: 25` search without
      an estimate.
+4b. **Search X hiring posts and LinkedIn → `jobs_find_social` (AnyAPI).** Pass
+   `query` (role keywords), optional `sources` (default `["x","linkedin_jobs"]`; add
+   `linkedin_posts`), `location` (LinkedIn), `limit` 1–25 per source, `days_ago`, `remote`
+   (LinkedIn jobs). `x` calls `anyapi_twitter_search` ($0.0004/call; the query adds
+   hiring-language OR terms, `lang:en -filter:replies` and `since:YYYY-MM-DD` when
+   `days_ago` is given), `linkedin_jobs` calls `anyapi_linkedin_jobs` (~$0.0195/call,
+   description + salary), `linkedin_posts` calls `anyapi_linkedin_web_search_posts`
+   (~$0.0012/call). Output `{results:[{source, job_title, company_name, location_raw,
+   application_link, date_posted, description, author?, salary?}], costs}`; pass the
+   objects straight to `jobs_match` (description carries the post or job text).
 5. **Match with Jev → `jobs_match`.** Pass `job_ids` (each fetched with
    `hirebase_get_job`, $0.005 per job) or `jobs` objects from a previous result: an
    object carrying job text (`description` and `requirements`, as `jobs_find_companies`
@@ -135,19 +147,26 @@ plugin:** you conduct the interview, write the prose, and decide what to call.
    tokens at $0.042/Mtok (typically < $0.001 per batch); the context limit is 64k per
    request, so keep batches small. Use the score and must-haves to pick the top jobs, then
    tailor the resume per job with `jobs_create_resume` (`job_id`).
-6. **Find hiring contacts → `jobs_get_contacts` (optional, spendy).** Pass `job_id` (or
-   `company` / `company_slug` to resolve an open job first, which costs 1 job); optional
-   `roles` filters (`hiring_manager`, `function_leader`, `recruiter`, `hr`, `executive`,
-   `other`, or functions `recruiting`, `legal`, …), `limit` 1–10, `wait_ms` ≤ 55s,
-   `enrich:true` for work-email reveals. The tool submits a Hirebase Hiring Manager
-   `contacts_extraction` task and polls it; if it is still running it returns `{pending:
-   true, task_id}` — call again with `{"task_id": "..."}` to resume. Output `{contacts:
-   [{name, title, company, linkedin_url?, email?, confidence?, source_urls?}], pending,
-   costs}`. **Costs (settled when the task finishes):** Free accounts get **5 free
-   lookups**; paid: included Hiring Manager runs, then **$0.30** per run that finds at
-   least one contact; `enrich` pays **$0.05** per work email found (and $0.40 per phone);
-   a run that finds no one or fails costs nothing. Tell the user before calling and check
-   the live usage (`hiring_manager_free_lookups`).
+6. **Find hiring contacts → `jobs_get_contacts` (optional, spendy).** Two sources,
+   picked by `source`: `apollo` = Apollo People Search (free) then People Enrichment
+   (1 Apollo credit per person: `name`, `title`, `email`, `email_status`, `linkedin_url`,
+   `twitter_url`, `x_handle`, `github_url`); `hirebase` = Hirebase Hiring Manager
+   (`hirebase_contacts`); `auto` (default) = apollo when a company `domain` is known
+   (pass `domain`, e.g. acme.com; otherwise inferred from the Hirebase job's
+   `company_link`), else hirebase. Optional `titles` (Apollo search titles, default
+   hiring manager / engineering manager / head of engineering / vp of engineering /
+   recruiter / talent acquisition / technical recruiter), `roles`, `limit` 1–10,
+   `wait_ms` ≤ 55s, `enrich:true` (Apollo path: AnyAPI `linkedin.email` $0.012 when
+   Apollo returned no email; hirebase path: Hirebase enrich_contact $0.05 per email).
+   The hirebase path submits a `contacts_extraction` task and polls it; a pending task
+   returns `{pending:true, task_id}` — call again with `{"task_id": "..."}`. Output
+   `{contacts:[{name, title, company, linkedin_url?, email?, email_status?, twitter_url?,
+   x_handle?, github_url?, confidence?, source}], pending, costs}`. **Costs:** Apollo
+   People Search is free and People Enrichment spends 1 Apollo credit per person (even
+   without an email; check `has_email` on the preview first); Hirebase Hiring Manager:
+   **5 free lookups**, then **$0.30** per run that finds at least one contact (enrich
+   $0.05 per email, $0.40 per phone), nothing when no one is found. Tell the user before
+   calling and check the live usage (`hiringbase_usage`).
 7. **Send the application — show, then confirm → `jobs_send_resume`.** Build the
    application email (short truthful note, tailored resume attached via
    `attachment: {"resume": true, "format": "markdown"|"text"}` or an explicit
@@ -184,6 +203,12 @@ plugin:** you conduct the interview, write the prose, and decide what to call.
   (`api.hirebase.org`).
 - **TypeSafe (Jev):** `jobs_match` sends the resume and the selected job text
   (description, requirements) to `api.typesafe.ai`.
+- **AnyAPI:** `jobs_find_social` sends the search query to `api.getanyapi.com` (X posts,
+  LinkedIn jobs/posts); `jobs_get_contacts` (apollo path, `enrich:true`) sends the
+  LinkedIn URL to `linkedin.email`.
+- **Apollo:** `jobs_get_contacts` (apollo/auto path) sends the company domain and job
+  titles to Apollo People Search, then each preview id to People Enrichment
+  (`api.apollo.io`).
 - **Atomic Mail:** `jobs_send_resume` sends the exact previewed email and attachment
   through the OAuth-connected Atomic Mail account (`atomic_mail_agentic`).
 - The plugin's own `/data` (`profile.json`, `resume.md`, `applications.jsonl`) stays on
