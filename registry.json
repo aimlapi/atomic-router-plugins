@@ -1,6 +1,6 @@
 {
   "description": "Official atomic-router provider plugins",
-  "generated_at": "2026-12-29T10:08:28Z",
+  "generated_at": "2026-12-29T10:53:08Z",
   "homepage": "https://github.com/aimlapi/atomic-router-plugins",
   "name": "atomic-router-plugins",
   "plugins": [
@@ -15,8 +15,8 @@
       "id": "anyapi",
       "min_router_version": "0.7.0",
       "name": "AnyAPI",
-      "sha256": "e7781f760950ad5e39b269b4cfa4032382b402281c4534e44d641a4e2ef192e7",
-      "size_bytes": 401640,
+      "sha256": "8cc624bb36fc9b6a95887b930990a97eaa46d3634ceec6a29161eb0e366b0164",
+      "size_bytes": 401008,
       "tags": [
         "anyapi",
         "social",
