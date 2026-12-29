@@ -3440,6 +3440,7 @@ async fn jobs_find_social<D: Deps>(
                         "application_link": item.get("url").cloned().unwrap_or(Value::Null),
                         "date_posted": item.get("createdUtc").and_then(Value::as_u64).map(epoch_date).map(Value::String).unwrap_or(Value::Null),
                         "description": item.get("text").cloned().unwrap_or(Value::Null),
+                        "requirements": [],
                         "author": item.get("authorUsername").cloned().unwrap_or(Value::Null),
                         "likes": item.get("likeCount").cloned().unwrap_or(Value::Null),
                         "reposts": item.get("retweetCount").cloned().unwrap_or(Value::Null),
@@ -3498,6 +3499,7 @@ async fn jobs_find_social<D: Deps>(
                         "application_link": item.get("url").cloned().or_else(|| item.get("applyUrl").cloned()).unwrap_or(Value::Null),
                         "date_posted": item.get("createdUtc").and_then(Value::as_u64).map(epoch_date).map(Value::String).unwrap_or(Value::Null),
                         "description": item.get("descriptionText").cloned().unwrap_or(Value::Null),
+                        "requirements": [],
                         "salary": item.get("salary").cloned().unwrap_or(Value::Null),
                         "remote": item.get("remote").cloned().unwrap_or(Value::Null),
                         "experience_level": item.get("experienceLevel").cloned().unwrap_or(Value::Null),
@@ -3557,6 +3559,7 @@ async fn jobs_find_social<D: Deps>(
                         "application_link": item.get("url").cloned().unwrap_or(Value::Null),
                         "date_posted": item.get("createdUtc").and_then(Value::as_u64).map(epoch_date).map(Value::String).unwrap_or(Value::Null),
                         "description": item.get("text").cloned().unwrap_or(Value::Null),
+                        "requirements": [],
                         "author": item.get("authorUrl").cloned().unwrap_or(Value::Null),
                     }));
                 }
