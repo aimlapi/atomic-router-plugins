@@ -5,9 +5,11 @@ description: Run a job hunt end to end through the jobs_* tools — interview in
 
 # Jobs — the job-hunt workflow
 
-Six `jobs_*` tools compose three plugins through the router: **Hirebase** (live job and
+Seven `jobs_*` tools compose five plugins through the router: **Hirebase** (live job and
 company data, market insights, resume upload, hiring contacts), **Jev / TypeSafe** (the
-decision model that scores a resume against jobs) and **Atomic Mail** (the email send
+decision model that scores a resume against jobs), **AnyAPI** (X hiring posts and
+LinkedIn jobs/posts, LinkedIn email lookup), **Apollo** (People Search + People
+Enrichment: verified email, LinkedIn, X handle) and **Atomic Mail** (the email send
 through the OAuth-connected `atomic_mail_agentic` plugin). The plugin stores its own state
 under `/data`; the `/data` copies are the source of truth for the tools:
 
@@ -19,6 +21,31 @@ under `/data`; the `/data` copies are the source of truth for the tools:
 You can also keep working files (`profile.md`, `resume.md`, `out/*.json`) for the user to
 inspect, but the tools read and write their `/data` copies. **No model runs inside the
 plugin:** you conduct the interview, write the prose, and decide what to call.
+
+## Keys and settings (before the first call)
+
+`jobs` has no settings of its own — it calls five installed plugins through the router
+(`admin_plugins_list` shows them: ids are `github:aimlapi/atomic-router-plugins:<version>:atomic_router_provider_<id>.wasm`).
+Each dependency needs its own setting before the tool that uses it works:
+
+| Dependency plugin | Setting | Used by | Where to get it |
+| --- | --- | --- | --- |
+| `hirebase` | `api_key` (`HIREBASE_API_KEY`) | `jobs_profile` ingest/embed, `jobs_find_companies`, `jobs_match` job refetch, `jobs_get_contacts` (hirebase path) | <https://app.hirebase.org/user/settings?section=api> |
+| `jev` | `api_key` (`JEV_API_KEY`) | `jobs_match` (decision surface) | TypeSafe console |
+| `anyapi` | `api_key` (`ANYAPI_API_KEY`) | `jobs_find_social` (X / LinkedIn), `jobs_get_contacts` `enrich:true` email lookup | <https://getanyapi.com/dashboard> |
+| `apollo` | `api_key` (`APOLLO_API_KEY`) | `jobs_get_contacts` (apollo / auto path) | Apollo API keys (developer.apollo.io) |
+| `atomic_mail_agentic` | `oauth` (OAuth connection — not a key) | `jobs_send_resume` | Admin UI → Plugins → atomic_mail_agentic → OAuth |
+
+Set a key with `admin_settings_set` `{"plugin_id": "<plugin id>", "name": "api_key",
+"value": "<key>"}`, the Admin UI (**Plugins → the plugin → Settings**), or
+`PUT /api/v1/admin/settings/<urlencoded plugin id>/api_key` with `{"value":"<key>"}`.
+`admin_settings_list` shows which are set; `admin_plugins_list` gives the plugin ids. A
+missing setting is reported by the first call that needs it as a `provider-error` with
+`code: "missing_setting"` and a message naming the plugin and the setting, for example
+“missing required setting `api_key` for plugin
+github:aimlapi/atomic-router-plugins:atomic_router_provider_anyapi.wasm; set it in the
+admin UI (Plugins) or PUT /api/v1/admin/settings/…/api_key with {"value":"<your key>"}”
+— read it, set the key, and retry. Never put keys in tool arguments or files.
 
 ## Order of work
 
