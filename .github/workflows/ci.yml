@@ -19,10 +19,9 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   # atomic-router release tag the vendored wit/ + sdk/ track (drift diff + conformance).
-  # Bumped to v0.7.0 (D344: per-plugin registry versions <id>-v<X.Y.Z>; the v0.7.0
-  # conformance kit serves the Exa stub routes). Both jobs skip with a notice while the
-  # pinned tag is unpublished.
-  ROUTER_PINNED_TAG: v0.7.0
+  # Bumped to v0.7.3 (http-stream host interface, D348; missing_setting names the
+  # dependency, D347). Both jobs skip with a notice while the pinned tag is unpublished.
+  ROUTER_PINNED_TAG: v0.7.3
   WASM_PACKAGES: >-
     atomic-router-provider-openrouter
     atomic-router-provider-fal
